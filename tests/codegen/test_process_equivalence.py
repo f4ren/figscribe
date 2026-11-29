@@ -217,3 +217,10 @@ def test_labels_and_triangles_in_one_panel(tmp_path: Path) -> None:
     script = _assert_same(project, tmp_path)
     assert script.count(".margins(y=") == 1
     assert "marked with triangles" in script
+
+
+@pytest.mark.parametrize("name", ["classic", "ggplot", "grayscale"])
+def test_a_style_does_not_change_the_dpi_of_the_script(tmp_path, name: str) -> None:
+    project, _, _ = made(tmp_path)
+    project.figures[0].stylesheet = name
+    _assert_same(project, tmp_path)

@@ -17,6 +17,7 @@ from datetime import date
 from pathlib import Path
 from string import ascii_lowercase
 
+import matplotlib.style
 import numpy as np
 
 from figscribe import __version__
@@ -723,8 +724,18 @@ class _Writer:
         self._date_helpers()
         self._figure()
         self.section("Save")
-        self.emit(f"fig.savefig(HERE / {_str(output)})")
+        self._save(output)
         return "\n".join(self.lines) + "\n"
+
+    def _save(self, output: str) -> None:
+        saved = f"HERE / {_str(output)}"
+        style = matplotlib.style.library.get(self.figure.stylesheet, {})
+        if style.get("savefig.dpi", "figure") == "figure":
+            self.emit(f"fig.savefig({saved})")
+            return
+        # Such as "classic", which would save at a dpi of its own.
+        dpi = _num(self.figure.dpi)
+        self.emit(f"fig.savefig({saved}, dpi={dpi})  # not the style's dpi")
 
     # --- parts ------------------------------------------------------------------
 

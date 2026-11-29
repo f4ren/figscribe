@@ -24,6 +24,8 @@ release open in every later one.
   the other tools need. A time zone is read as written, not converted. The
   Python script reads and plots the same dates (decision 0082).
 - Fixed: a NumPy file of `datetime64` was read as large integers.
+- Fixed (in 0.3.0 too): with the style `classic` the Python script saved the
+  figure at 100 dpi instead of the figure's.
 - Fixed (in 0.3.0 too): giving a shaded range the same two ends was refused but
   kept all the same.
 - Fixed (in 0.3.0 too): the assistant could write a fit's result itself, which
