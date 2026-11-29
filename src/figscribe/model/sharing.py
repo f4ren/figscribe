@@ -59,6 +59,18 @@ def sharing_specs(figure: Figure, index: int, field: str) -> list[AxisSpec]:
     ]
 
 
+def typed_ticks(figure: Figure, index: int, field: str) -> list[float] | None:
+    """The tick positions the `field` axis of the panel `index` has, typed
+    there or on a panel that shares the axis; None while none are typed."""
+    typed = [
+        spec.ticks
+        for i in sharing_group(figure, index, field)
+        if (spec := getattr(figure.axes[i], field)) is not None
+        and spec.ticks is not None
+    ]
+    return typed[-1] if typed else None  # those set last are the axis's
+
+
 def typed_limits(figure: Figure, index: int, field: str) -> tuple[float, float] | None:
     """The range typed for the `field` axis of the panel `index`, there or on a
     panel that shares the axis, lowest end first; None while it is automatic."""

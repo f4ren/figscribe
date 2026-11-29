@@ -111,11 +111,6 @@ def set_conversion(
     # An own formula keeps start values in the old units; where it cannot be
     # fitted from them it is left not fitted rather than keep the units.
     own = {f.id for f in _fits_of(project, plot_id) if f.model.kind != "predefined"}
-    if to_dates and _fits_of(project, plot_id):
-        steps += [
-            SetField(fit.id, ("result",), None) for fit in _fits_of(project, plot_id)
-        ]
-        return Macro(_describe(axis, conversion), steps)
     plot_after = _after(project, steps)
     check_computable(plot_after, plot_id, data)
     if getattr(plot, "normalize", None) is not None:
@@ -127,6 +122,11 @@ def set_conversion(
         steps += _prominence_follows(plot, rescale)
     if getattr(plot, "normalize", None) is not None:
         steps += _normalised_axis_follows(plot_after, plot, plot_id, data)
+    if to_dates and _fits_of(project, plot_id):
+        steps += [
+            SetField(fit.id, ("result",), None) for fit in _fits_of(project, plot_id)
+        ]
+        return Macro(_describe(axis, conversion), steps)
     return _with_fits_again(
         project, plot_id, _describe(axis, conversion), steps, data, may_fail=own
     )

@@ -33,18 +33,22 @@ from figscribe.model import (
     ImagePlot,
     Legend,
     LinePlot,
+    Peaks,
     PredefinedFit,
     Project,
+    Reduction,
     ReferenceLine,
     ScatterPlot,
     ShadedSpan,
+    Smoothing,
     validate_references,
 )
+from figscribe.render.figure import render
 from figscribe.units import set_conversion
 from tests.codegen.test_equivalence import _assert_same
 from tests.hdf5files import write_h5
 from tests.sheetfiles import write_ods, write_xlsx
-from tests.timedata import log_file
+from tests.timedata import log_file, project_of
 
 HOUR = Conversion(factor=1 / 3600, from_start=True, unit="h")
 
@@ -462,3 +466,81 @@ def test_numpy_arrays_beside_an_array_of_dates(tmp_path: Path) -> None:
     source = numpy_source(tmp_path / "t.npz", tmp_path, array="t")
     image = ImagePlot(data=ArrayRef(source=source.id, key="z"))
     _assert_same(_project(source, Axes(artists=[image])), tmp_path)
+
+
+FAR = 1.7e9  # such as seconds since 1970, left from a column of numbers
+
+
+@pytest.mark.parametrize(
+    "left",
+    [
+        {"x": AxisSpec(limits=(-1036800.0, 7257600.0))},
+        {"x": AxisSpec(limits=(0.0, FAR))},
+        {"x": AxisSpec(ticks=[-1e6, 20758.5, FAR], tick_labels=["a", "b", "c"])},
+        {"x": AxisSpec(ticks=[FAR])},
+        {"mark": ReferenceLine(orientation="vertical", at=-1e6)},
+        {"mark": ShadedSpan(orientation="vertical", start=20758.9, end=FAR)},
+        {"mark": Annotation(text="n", position=(FAR, 20.0))},
+        {"range": (-1e7, FAR)},
+        {"y": AxisSpec(scale="log", ticks=[-5.0, -1.0]), "nothing": True},
+    ],
+    ids=[
+        "limits", "huge limits", "some ticks", "no tick left", "a line", "a span",
+        "a note", "a plot's range", "negative ticks on an empty log axis",
+    ],
+)  # fmt: skip
+def test_places_an_axis_cannot_show_leave_the_figure_drawn(tmp_path, left) -> None:
+    source, ref = _log(tmp_path)
+    plot = LinePlot(x=ref("time"), y=ref("T"), x_range=left.get("range"))
+    artists = [] if "nothing" in left else [plot]
+    artists += [left["mark"]] if "mark" in left else []
+    axes = {name: left[name] for name in ("x", "y") if name in left}
+    project = _project(source, Axes(artists=artists, **axes))
+    _assert_same(project, tmp_path)
+    if "range" not in left:
+        data = load_data(project, tmp_path)
+        assert validate_references(project, data)
+
+
+def test_residuals_of_a_fit_that_cannot_be_computed_are_listed(tmp_path) -> None:
+    from tests.test_process import made
+
+    project, data, plot = made(tmp_path)
+    fit = FitCurve(target=plot.id, model=PredefinedFit(name="linear"))
+    add_fit(project, fit, residuals=True).apply(project)
+    plot.smoothing = Smoothing(window=99)
+    listed = [i.object_id for i in validate_references(project, data)]
+    residual = project.figures[0].axes[1].artists[0]
+    assert {plot.id, fit.id, residual.id} <= set(listed)
+
+
+def test_rounded_limits_of_shared_date_axes(tmp_path) -> None:
+    """Under classic, the script works the shared range out once more where it
+    declares the lower panel's axis to hold dates."""
+    project, _ = project_of(
+        tmp_path,
+        lambda ref: ScatterPlot(x=ref("time"), y=ref("T")),
+        path=log_file(tmp_path, step=1, count=41),
+    )
+    figure = project.figures[0]
+    figure.stylesheet = "classic"
+    data = figure.axes[0].artists[0]
+    figure.axes.append(Axes(row=1, artists=[ScatterPlot(x=data.x, y=data.y)]))
+    figure.axes.append(Axes(row=2))
+    figure.layout = GridLayout(rows=3, share_x="col")
+    _assert_same(project, tmp_path)
+
+
+def test_a_date_axis_still_set_to_log_has_no_flood_of_minor_ticks(tmp_path) -> None:
+    """Nothing is drawn, so the axis starts at 1970, and the ticks typed are
+    days apart: minor ticks between them would be thousands."""
+    project, _ = project_of(
+        tmp_path,
+        lambda ref: ScatterPlot(x=ref("time"), y=ref("T"), peaks=Peaks()),
+        x=AxisSpec(scale="log", ticks=[20588.8, 20600.8, 20612.8]),
+    )
+    plot = project.figures[0].axes[0].artists[0]
+    plot.reduction = Reduction(count=4)
+    drawn = render(project.figures[0], load_data(project, tmp_path))
+    assert len(drawn.axes[0].xaxis.get_minorticklocs()) <= 250
+    _assert_same(project, tmp_path)

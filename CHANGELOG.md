@@ -24,6 +24,29 @@ release open in every later one.
   the other tools need. A time zone is read as written, not converted. The
   Python script reads and plots the same dates (decision 0082).
 - Fixed: a NumPy file of `datetime64` was read as large integers.
+- The problem list names a typed axis range that shows none of the data, as one
+  left from another version of a file, or one reaching zero or below on a log
+  axis, and a mark left years from the data on a date axis; a new version that
+  turns numbers into dates or back says so.
+- Fixed (in 0.3.0 too): preview and Python script differed for a formula with
+  powers in the last bit, which showed in poorly determined fits; for curves on
+  a linear panel sharing the x axis of a logarithmic one; for minor ticks off
+  on one of two panels sharing a broken axis; and, under `classic` and other
+  styles that round ranges, for panels that share an axis or hold only a
+  reference line. A fit saved before keeps its result; fit again where the two
+  differ.
+- Fixed (in 0.3.0 too): typed ticks much closer together than the axis range
+  made Matplotlib place up to millions of minor ticks, and the window stopped
+  responding; they are left out and listed now.
+- Fixed (in 0.3.0 too): the Python script of a reversed log axis whose typed
+  range reaches zero or below drew another range than the preview.
+- Fixed (in 0.3.0 too): with minor ticks off on one of two panels that share an
+  axis, the Python script could draw them all the same.
+- Fixed (in 0.3.0 too): with the style `classic`, a panel without data got
+  another range in the preview than in the Python script.
+- Fixed (in 0.3.0 too): with the style `classic` the Python script saved the
+  figure at 100 dpi instead of the figure's, and with a style file of your own
+  at the resolution that file sets.
 - Fixed (in 0.3.0 too): giving a shaded range the same two ends was refused but
   kept all the same.
 - Fixed (in 0.3.0 too): the assistant could write a fit's result itself, which

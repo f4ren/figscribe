@@ -258,6 +258,21 @@ def _describer(source: DataSource):
     return hdf5_source
 
 
+def _turned(old: DataSource, new: DataSource) -> list[tuple[bool, str]]:
+    """(whether it is dates now, column) for each column of both versions that
+    turned from numbers into dates or back."""
+
+    def dates(source: DataSource) -> dict[str, bool]:
+        return {c: i in source.time_columns for i, c in enumerate(source.columns)}
+
+    before, after = dates(old), dates(new)
+    return [
+        (now, column)
+        for column, now in after.items()
+        if column in before and before[column] != now
+    ]
+
+
 def describe_change(old: DataSource, new: DataSource) -> str:
     """Rows and columns before and after, in a few lines."""
     before = "unknown" if old.row_count is None else str(old.row_count)
@@ -265,6 +280,11 @@ def describe_change(old: DataSource, new: DataSource) -> str:
     part = part_field(new)
     if part is not None and getattr(new, part) != getattr(old, part):
         lines.append(f"The {part} is now {getattr(new, part)!r}")
+    for now, column in _turned(old, new):
+        told = "is now dates" if now else "is no longer dates"
+        lines.append(
+            f"{column} {told}: typed ranges and marks on its axis keep their numbers"
+        )
     gone = [c for c in old.columns if c not in new.columns]
     added = [c for c in new.columns if c not in old.columns]
     if gone:

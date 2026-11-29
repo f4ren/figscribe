@@ -455,6 +455,20 @@ they find.
    six seconds on several cores). All were pixel-identical at once; nothing
    to fix. A new case is in the test without anyone adding it.
 
+*Again before 0.4* (2026-11-29, after F5.5, F7 and F10): random projects over
+all the features (`tests/codegen/test_random_projects.py`), the window used on
+them, 2000 undo sequences with the new commands and a cross-check. Found and
+fixed: preview and script differing (formulas with powers, shared log, minor
+and rounded axes, `classic`, bad log ranges), crashes on a date axis holding
+numbers, a right click on a log axis, ticks that froze the window, and typed
+ranges or fits left out without a word. *Learned:* each feature's own review
+missed what two features do together; random projects found it. Add every new
+feature to `tests/random_projects.py`. *Open:* Allan deviations, images, color
+meshes, insets and NumPy files are not in the generator yet. Not compared: a
+script generated without data (only the command line does that, and it stops
+where the data file changed). One random project in 5000 differs in two pixels
+(a data limit one bit apart, scatter on a shared log axis).
+
 ### B8 Every GUI element is tested the way a person uses it (verified) — M
 
 *Now:* GUI tests set widgets directly (`setChecked`, `setCurrentIndex`), so

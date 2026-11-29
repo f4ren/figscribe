@@ -4,24 +4,37 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from figscribe.fit import add_fit, refit
 from figscribe.io import load_data
+from figscribe.io.csvfile import csv_source
 from figscribe.model import (
+    Axes,
     AxisSpec,
     Baseline,
+    ColumnRef,
     Conversion,
     ErrorBand,
+    Figure,
     FitCurve,
+    FunctionPlot,
+    GridLayout,
     LinePlot,
     Peaks,
     PredefinedFit,
+    Project,
     Reduction,
+    ReferenceLine,
+    ScatterPlot,
     Smoothing,
+    validate_references,
 )
+from figscribe.render.figure import render
 from tests.codegen.test_equivalence import _assert_same
 from tests.test_process import made
+from tests.timedata import log_file
 
 CASES = {
     "savgol": {"smoothing": Smoothing(window=7, order=2)},
@@ -217,3 +230,204 @@ def test_labels_and_triangles_in_one_panel(tmp_path: Path) -> None:
     script = _assert_same(project, tmp_path)
     assert script.count(".margins(y=") == 1
     assert "marked with triangles" in script
+
+
+@pytest.mark.parametrize("name", ["classic", "ggplot", "grayscale"])
+def test_a_style_does_not_change_the_dpi_of_the_script(tmp_path, name: str) -> None:
+    project, _, _ = made(tmp_path)
+    project.figures[0].stylesheet = name
+    _assert_same(project, tmp_path)
+
+
+@pytest.mark.parametrize(
+    "artists",
+    [[], [ReferenceLine(at=2.0)], [ReferenceLine(orientation="vertical", at=2.0)]],
+    ids=["empty", "a horizontal line", "a vertical line"],
+)
+def test_a_panel_without_data_under_rounded_limits(tmp_path: Path, artists) -> None:
+    project, _, plot = made(tmp_path)
+    figure = project.figures[0]
+    figure.stylesheet = "classic"  # axes.autolimit_mode: round_numbers
+    figure.layout = GridLayout(cols=2)
+    figure.axes.append(Axes(col=1, artists=artists))
+    _assert_same(project, tmp_path)
+
+
+@pytest.mark.parametrize("line", [True, False], ids=["with a line", "alone"])
+def test_room_for_labels_keeps_the_rounded_limits(tmp_path: Path, line: bool) -> None:
+    project, _, _ = made(tmp_path, peaks=Peaks(prominence=0.1))
+    figure = project.figures[0]
+    figure.stylesheet = "classic"
+    if line:
+        at = ReferenceLine(orientation="vertical", at=9.0)
+        figure.axes[0].artists.append(at)
+    _assert_same(project, tmp_path)
+
+
+@pytest.mark.parametrize("off", [0, 1], ids=["the first", "the second"])
+@pytest.mark.parametrize("dates", [False, True], ids=["numbers", "dates"])
+def test_minor_ticks_off_on_one_of_two_shared_panels(tmp_path, off, dates) -> None:
+    if dates:
+        source = csv_source(log_file(tmp_path), tmp_path)
+        x = ColumnRef(source=source.id, column="time")
+        y = ColumnRef(source=source.id, column="T")
+        project = Project(sources=[source], figures=[Figure()])
+    else:
+        project, _, plot = made(tmp_path)
+        x, y = plot.x, plot.y
+    panels = [Axes(row=i, artists=[LinePlot(x=x, y=y)]) for i in range(2)]
+    panels[off].x = AxisSpec(minor_ticks=False)
+    figure = project.figures[0]
+    figure.axes = panels
+    figure.layout = GridLayout(rows=2, share_x="col")
+    _assert_same(project, tmp_path)
+
+
+@pytest.mark.parametrize("limits", [(-1.0, 15.0), (15.0, -1.0), (0.0, 15.0)])
+@pytest.mark.parametrize("inverted", [False, True])
+def test_a_range_below_zero_on_a_log_axis(tmp_path, limits, inverted) -> None:
+    project, data, _ = made(tmp_path)
+    spec = AxisSpec(scale="log", limits=limits, inverted=inverted)
+    project.figures[0].axes[0].x = spec
+    _assert_same(project, tmp_path)
+    problems = [i.message for i in validate_references(project, data)]
+    assert any("typed x range reaches zero or below" in p for p in problems)
+
+
+@pytest.mark.parametrize("field", ["x", "y"])
+def test_ticks_typed_far_closer_than_the_range(tmp_path: Path, field: str) -> None:
+    """Matplotlib's minor ticks follow the first two typed ticks: millions of
+    them across a wide range would stop the window."""
+    project, data, _ = made(tmp_path)
+    spec = AxisSpec(ticks=[1.0, 1.00001], limits=(0.0, 19.0))
+    setattr(project.figures[0].axes[0], field, spec)
+    problems = [i.message for i in validate_references(project, data)]
+    assert any("minor ticks" in p for p in problems)
+    script = _assert_same(project, tmp_path)
+    assert f"{field}axis.minorticks_on()" not in script
+
+
+@pytest.mark.parametrize("empty", [0, 1], ids=["the first", "the second"])
+def test_rounded_limits_of_an_axis_shared_with_an_empty_panel(tmp_path, empty):
+    project, _, plot = made(tmp_path)
+    # Ends that rounding to the ticks moves.
+    rows = "".join(f"{i * 600},{np.sin(i):.4f},0.1\n" for i in range(41))
+    (tmp_path / "d.csv").write_text("x,y,dy\n" + rows)
+    source = csv_source(tmp_path / "d.csv", tmp_path)
+    project.sources = [source.model_copy(update={"id": project.sources[0].id})]
+    figure = project.figures[0]
+    panels = [Axes(row=i) for i in range(2)]
+    panels[1 - empty].artists = [ScatterPlot(x=plot.x, y=plot.y)]
+    figure.axes = panels
+    figure.width_mm, figure.height_mm = 175.0, 120.0
+    figure.stylesheet = "classic"
+    figure.layout = GridLayout(rows=2, share_x="col")
+    _assert_same(project, tmp_path)
+
+
+@pytest.mark.parametrize("off", [0, 1], ids=["the first", "the second"])
+def test_minor_ticks_off_on_one_of_two_broken_shared_panels(tmp_path, off) -> None:
+    project, _, plot = made(tmp_path)
+    panels = [Axes(row=i, artists=[LinePlot(x=plot.x, y=plot.y)]) for i in range(2)]
+    panels[0].x = AxisSpec(breaks=[(8.0, 11.0)])
+    panels[off].x = panels[off].x.model_copy(update={"minor_ticks": False})
+    figure = project.figures[0]
+    figure.axes = panels
+    figure.layout = GridLayout(rows=2, share_x="col")
+    _assert_same(project, tmp_path)
+
+
+@pytest.mark.parametrize("log", [0, 1], ids=["the first is log", "the second"])
+@pytest.mark.parametrize("what", ["function", "fit"])
+def test_curves_where_a_partner_makes_the_axis_log(tmp_path, log, what) -> None:
+    project, data, plot = made(tmp_path, x_range=(1.0, 19.0))
+    panels = [Axes(row=i, artists=[]) for i in range(2)]
+    curve = 1 - log
+    line = LinePlot(x=plot.x, y=plot.y, x_range=(1.0, 19.0))
+    panels[curve].artists.append(line)
+    panels[log].artists.append(LinePlot(x=plot.x, y=plot.y, x_range=(1.0, 19.0)))
+    panels[log].x = AxisSpec(scale="log")
+    if what == "function":
+        panels[curve].artists.append(FunctionPlot(expression="x / 5"))
+    figure = project.figures[0]
+    figure.axes = panels
+    figure.layout = GridLayout(rows=2, share_x="col")
+    if what == "fit":
+        fit = FitCurve(
+            target=line.id,
+            model=PredefinedFit(name="linear"),
+            curve_range=(0.01, 19.0),
+        )
+        add_fit(project, fit).apply(project)
+        refit(project, fit.id, load_data(project, tmp_path)).apply(project)
+    _assert_same(project, tmp_path)
+
+
+@pytest.mark.parametrize("log", [0, 1], ids=["the first is log", "the second"])
+@pytest.mark.parametrize("inverted", [False, True])
+def test_a_bad_range_for_a_log_axis_of_a_partner(tmp_path, log, inverted) -> None:
+    project, data, plot = made(tmp_path)
+    panels = [Axes(row=i, artists=[LinePlot(x=plot.x, y=plot.y)]) for i in range(2)]
+    panels[log].x = AxisSpec(scale="log")
+    panels[1 - log].x = AxisSpec(limits=(-5.0, 15.0), inverted=inverted)
+    figure = project.figures[0]
+    figure.axes = panels
+    figure.layout = GridLayout(rows=2, share_x="col")
+    _assert_same(project, tmp_path)
+    problems = [i.message for i in validate_references(project, data)]
+    assert any("typed x range reaches zero or below" in p for p in problems)
+
+
+@pytest.mark.parametrize("typed", [0, 1], ids=["typed on top", "typed below"])
+@pytest.mark.parametrize("divisions", [None, 5], ids=["automatic", "divisions"])
+def test_close_typed_ticks_on_one_of_two_shared_panels(
+    tmp_path, typed, divisions
+) -> None:
+    """The minor ticks of both follow them: thousands, unless left off."""
+    project, data, plot = made(tmp_path)
+    panels = [
+        Axes(
+            row=i,
+            x=AxisSpec(minor_divisions=divisions),
+            artists=[LinePlot(x=plot.x, y=plot.y)],
+        )
+        for i in range(2)
+    ]
+    panels[typed].x.ticks = [0.0, 0.01, 0.02]
+    figure = project.figures[0]
+    figure.axes = panels
+    figure.layout = GridLayout(rows=2, share_x="col")
+    drawn = render(figure, data)
+    for ax in drawn.axes:
+        assert len(ax.xaxis.get_minorticklocs()) <= 250
+    _assert_same(project, tmp_path)
+    problems = [i.message for i in validate_references(project, data)]
+    assert not any("Locator" in p for p in problems)
+
+
+@pytest.mark.parametrize("style", ["classic", "default"])
+@pytest.mark.parametrize("orientation", ["horizontal", "vertical"])
+@pytest.mark.parametrize("below", [False, True], ids=["alone", "below data"])
+def test_a_panel_with_only_a_reference_line(
+    tmp_path, style, orientation, below
+) -> None:
+    project, data, plot = made(tmp_path)
+    figure = project.figures[0]
+    figure.stylesheet = style
+    line = ReferenceLine(orientation=orientation, at=0.4)
+    figure.axes = [Axes(artists=[line])]
+    if below:
+        figure.axes = [
+            Axes(row=0, artists=[LinePlot(x=plot.x, y=plot.y)]),
+            Axes(row=1, artists=[line]),
+        ]
+        figure.layout = GridLayout(rows=2, share_x="col")
+    _assert_same(project, tmp_path)
+
+
+def test_a_style_file_with_a_dpi_of_its_own(tmp_path) -> None:
+    project, _, _ = made(tmp_path)
+    style = tmp_path / "own.mplstyle"
+    style.write_text("savefig.dpi: 50\n", encoding="utf-8")
+    project.figures[0].stylesheet = str(style)
+    _assert_same(project, tmp_path)

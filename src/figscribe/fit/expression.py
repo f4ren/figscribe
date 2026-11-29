@@ -15,6 +15,7 @@ import ast
 import functools
 import keyword
 import math
+import operator
 import re
 from collections.abc import Callable, Sequence
 
@@ -49,15 +50,17 @@ CONSTANTS: dict[str, float] = {"pi": np.pi}
 VARIABLE = "x"
 
 _OPERATORS: dict[type[ast.operator], Callable] = {
-    ast.Add: np.add,
-    ast.Sub: np.subtract,
-    ast.Mult: np.multiply,
-    ast.Div: np.divide,
-    ast.Pow: np.power,
+    # The operators the generated script uses, not NumPy's functions: for a
+    # single number np.power may round the last bit another way than **.
+    ast.Add: operator.add,
+    ast.Sub: operator.sub,
+    ast.Mult: operator.mul,
+    ast.Div: operator.truediv,
+    ast.Pow: operator.pow,
 }
 _UNARY: dict[type[ast.unaryop], Callable] = {
-    ast.USub: np.negative,
-    ast.UAdd: np.positive,
+    ast.USub: operator.neg,
+    ast.UAdd: operator.pos,
 }
 
 Model = Callable[..., np.ndarray]
@@ -103,7 +106,9 @@ def _compile(source: str, parameters: tuple[str, ...]) -> Model:
     def model(x, *values):
         with np.errstate(all="ignore"):
             x = np.asarray(x, dtype=float)
-            return body(x, values) + np.zeros_like(x)
+            # NumPy numbers: 1 / 0 is inf for them, an error for Python's.
+            numbers = tuple(map(np.float64, values))
+            return body(x, numbers) + np.zeros_like(x)
 
     return model
 

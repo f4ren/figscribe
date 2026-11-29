@@ -17,6 +17,7 @@ from datetime import date
 from pathlib import Path
 from string import ascii_lowercase
 
+import matplotlib.style
 import numpy as np
 
 from figscribe import __version__
@@ -73,12 +74,13 @@ from figscribe.model import (
     SheetSource,
 )
 from figscribe.model.breaks import Breaks, effective_breaks
-from figscribe.model.sharing import sharing_group, typed_limits
+from figscribe.model.sharing import sharing_group, typed_limits, typed_ticks
 from figscribe.model.timeaxes import (
     as_dates,
     date_axis,
     not_on_dates,
     peaks_on_dates,
+    showable,
     time_columns_of,
 )
 from figscribe.process import (
@@ -231,6 +233,7 @@ def generate(
     as filtering out non-finite values before a fit.
     """
     figure = figure or project.figures[0]
+    figure = showable(figure, time_columns_of(project))
     target = Path(script_dir) if script_dir is not None else Path(base_dir)
     saved = output or f"{_slug(figure.name) or 'figure'}.pdf"
 
@@ -723,8 +726,21 @@ class _Writer:
         self._date_helpers()
         self._figure()
         self.section("Save")
-        self.emit(f"fig.savefig(HERE / {_str(output)})")
+        self._save(output)
         return "\n".join(self.lines) + "\n"
+
+    def _save(self, output: str) -> None:
+        saved = f"HERE / {_str(output)}"
+        sheet = self.figure.stylesheet
+        if sheet is not None and sheet.lower().endswith(".mplstyle"):
+            note = "whatever the style file says"  # which may change later
+        else:
+            style = matplotlib.style.library.get(sheet, {})
+            if style.get("savefig.dpi", "figure") == "figure":
+                self.emit(f"fig.savefig({saved})")
+                return
+            note = "not the style's dpi"  # such as "classic", which has one
+        self.emit(f"fig.savefig({saved}, dpi={_num(self.figure.dpi)})  # {note}")
 
     # --- parts ------------------------------------------------------------------
 
@@ -847,6 +863,13 @@ class _Writer:
         renderer leaves out because they would give too many ticks."""
         ranges = tick_ranges(self.figure, self.data)
 
+        typed = {
+            (axes.id, field): typed_ticks(self.figure, index, field)
+            for index, axes in enumerate(self.figure.axes)
+            for field in ("x", "y", "y_right")
+            if getattr(axes, field) is not None
+        }
+
         def counted(key: tuple[str, str], spec: AxisSpec):
             breaks = self.broken.get(key, ([],))[0]  # as the renderer drew them
             drawn = spec.model_copy(update={"breaks": breaks})
@@ -854,7 +877,9 @@ class _Writer:
 
         return {
             (axes.id, field): (
-                ticks_that_fit(spec, counted((axes.id, field), spec))
+                ticks_that_fit(
+                    spec, counted((axes.id, field), spec), typed[axes.id, field]
+                )
                 if (axes.id, field) in ranges
                 else spec
             )
@@ -2317,7 +2342,9 @@ class _Writer:
                     room = LABEL_ROOM if artist.peaks.labels else MARK_ROOM
                     rooms[target] = max(room, rooms.get(target, 0.0))
         for target, room in rooms.items():
-            self.emit(f"{target}.margins(y={room})  # room at the outermost peaks")
+            self.emit(
+                f"{target}.margins(y={room}, tight=None)  # room at the outermost peaks"
+            )
         if axes.legend.visible:
             self._legend(ax, axes.legend, right)
 
@@ -2365,9 +2392,14 @@ class _Writer:
             self.emit(f"{ax}.set_{name}scale({_str(spec.scale)})")
         if spec.limits is not None:
             low, high = spec.limits
-            if spec.inverted and low < high:  # as a person writes a reversed axis
-                low, high = high, low
+            # A log scale takes only the end above zero of a range, so a reversed
+            # axis is not written as a swapped range then.
+            bad = spec.scale == "log" and min(low, high) <= 0
+            if spec.inverted and low < high and not bad:
+                low, high = high, low  # as a person writes a reversed axis
             self.emit(f"{ax}.set_{name}lim({_num(low)}, {_num(high)})")
+            if spec.inverted and bad:
+                self.emit(f"{ax}.{name}axis.set_inverted(True)")
         elif spec.inverted:
             self.emit(f"{ax}.{name}axis.set_inverted(True)")
         if spec.ticks is not None and broken is None:
@@ -2449,7 +2481,7 @@ class _Writer:
         """The tick step, minor ticks and tick numbers of an axis."""
         how, value = minor_ticks(spec)
         if key in self.break_ticks:
-            self._placed_ticks(ax, name, self.break_ticks[key])
+            self._placed_ticks(ax, name, self.break_ticks[key], shared)
         else:
             if spec.ticks is None and spec.major_step is not None:
                 step = _num(spec.major_step)
@@ -2461,7 +2493,12 @@ class _Writer:
                 self.emit(f"{axis}.set_minor_locator(MultipleLocator({_num(value)}))")
             elif how == "on":
                 self.emit(f"{axis}.minorticks_on()")
-            elif self.figure.stylesheet is not None or spec.scale != "linear":
+            elif (
+                self.figure.stylesheet is not None
+                or spec.scale != "linear"
+                # A panel that shares the axis may have turned them on.
+                or any(minor_ticks(other)[0] != "off" for other in shared)
+            ):
                 self.emit(f"{axis}.minorticks_off()")  # a log axis has some
         if scaling(spec) is not None:
             self._tick_numbers(ax, name, spec)
@@ -2484,7 +2521,9 @@ class _Writer:
                 labelsize=_num(spec.tick_size),
             )
 
-    def _placed_ticks(self, ax: str, name: str, ticks: tuple) -> None:
+    def _placed_ticks(
+        self, ax: str, name: str, ticks: tuple, shared: list[AxisSpec]
+    ) -> None:
         """The ticks of a broken axis, each written out: Matplotlib would put
         some into the gaps."""
         major, labels, minor = ticks
@@ -2492,7 +2531,9 @@ class _Writer:
         self._tick_list(f"{ax}.set_{name}ticks", major, kwargs)
         if minor:
             self._tick_list(f"{ax}.set_{name}ticks", minor, {"minor": "True"})
-        elif self.figure.stylesheet is not None:
+        elif self.figure.stylesheet is not None or any(
+            minor_ticks(other)[0] != "off" for other in shared
+        ):  # a panel sharing the axis may have set some
             self.emit(f"{ax}.{name}axis.minorticks_off()")
 
     def _tick_list(self, call: str, ticks: list[float], kwargs: dict[str, str]) -> None:

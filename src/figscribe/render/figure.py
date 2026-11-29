@@ -24,7 +24,7 @@ from matplotlib.ticker import (
 from matplotlib.transforms import offset_copy
 
 from figscribe.convert import convert, plot_data, within
-from figscribe.function import evaluator, sets_limits, x_span
+from figscribe.function import evaluator, log_x, sets_limits, x_span
 from figscribe.io.errors import DataError
 from figscribe.model import (
     AllanDeviationPlot,
@@ -50,13 +50,14 @@ from figscribe.model import (
 )
 from figscribe.model.artists import LIKE_THE_PLOT
 from figscribe.model.breaks import Breaks, effective_breaks, line_breaks
-from figscribe.model.sharing import sharing_group, typed_limits
+from figscribe.model.sharing import sharing_group, typed_limits, typed_ticks
 from figscribe.model.timeaxes import (
     IsTime,
     as_dates,
     date_axis,
     not_on_dates,
     peaks_on_dates,
+    showable,
 )
 from figscribe.model.validate import FIT_TARGETS, FITTABLE, unequal_columns
 from figscribe.process import not_computable, outside_breaks, peak_text, peaks_of
@@ -120,7 +121,11 @@ def render(figure: Figure, data: DataProvider, view: View | None = None) -> MplF
     a Matplotlib artist back to the model object. `view` shows some axes, by
     gid, at other ranges than the model's, as the preview does while zoomed.
     """
-    figure = _dates_as_written(figure, data)
+
+    def times(ref: ColumnRef) -> bool:
+        return np.asarray(data(ref)).dtype.kind == "M"
+
+    figure = _dates_as_written(showable(figure, times), data)
     cuts = {
         (axes.id, name): line_breaks(figure, i, name)
         for i, axes in enumerate(figure.axes)
@@ -252,6 +257,7 @@ def _render(
         ticked: list[tuple[MplAxes, str, AxisSpec]] = []
         # By (gid, "x" or "y"): the other panels' settings for the same axis.
         shared: dict[tuple[str, str], list[AxisSpec]] = {}
+        typed: dict[tuple[str, str], list[float] | None] = {}
         twins: dict[int, MplAxes] = {}
         for i in creation_order(figure):
             axes = figure.axes[i]
@@ -269,6 +275,11 @@ def _render(
                     sharey=axs[partners[1]] if partners[1] is not None else None,
                 )
             ax.set_gid(axes.id)
+            axs[i] = ax
+        # All panels exist before the first is drawn, as in the script: adding
+        # one that shares an axis works out the range of what is there.
+        for i in creation_order(figure):
+            axes, ax = figure.axes[i], axs[i]
             drawn = _draw_axes(
                 axes,
                 ax,
@@ -282,6 +293,7 @@ def _render(
                 places,
                 {field for j, field in dated if j == i},
                 skipped,
+                log_x(figure, i),
             )
             _mark_peaks(figure, axes, ax, drawn, data, skipped | unmarked, cuts)
             if len(drawn) > 2:
@@ -289,8 +301,13 @@ def _render(
             for part, name, _ in drawn:
                 field = "y_right" if part.get_gid().endswith(RIGHT) else name
                 shared[part.get_gid(), name] = sharing_specs(figure, i, field)
+                typed[part.get_gid(), name] = typed_ticks(figure, i, field)
             ticked += drawn
-            axs[i] = ax
+
+        # The ranges still to be worked out when drawing starts, as in the
+        # script: reading one here already does it. (Private, as the request
+        # below: nothing public says what is pending.)
+        pending = [(ax, name) for ax, name, _ in ticked if ax._stale_viewlims[name]]
 
         broken = _break_scales(figure, axs, twins, dated)
         # The gids and sides of the date axes.
@@ -319,18 +336,24 @@ def _render(
                 low, high = sorted(interval)
                 breaks, width, _ = broken[key]
                 visible = sum(b - a for a, b in pieces(breaks, low, high))
-                fitting = ticks_that_fit(spec, (low, low + visible))
+                fitting = ticks_that_fit(spec, (low, low + visible), typed[key])
                 broken_ticks[key] = _set_break_ticks(ax, name, fitting, breaks, width)
             else:
-                fitting = ticks_that_fit(spec, interval)
+                fitting = ticks_that_fit(spec, interval, typed[key])
             others = shared[key]
             comma = figure.decimal_comma
             if key in date_sides:
                 _apply_date_ticks(ax, name, fitting)
             else:
                 _apply_ticks(ax, name, fitting, comma, others, key in broken)
-            if rounded:
-                ax.autoscale_view(scalex=name == "x", scaley=name == "y")
+
+        if rounded:
+            # Reading the ranges above rounded them for the axes as they were
+            # before the layout. Asked for again, drawing works them out as it
+            # does for the script; after the loop, which reads every range.
+            # Not autoscale(), which would drop the ends the user typed.
+            for ax, name in pending:
+                ax._request_autoscale_view(name)
 
         for i, (hide_x, hide_y) in enumerate(hidden_tick_labels(figure)):
             ax = axs[i]
@@ -484,10 +507,14 @@ def tick_ranges(
     """
     specs = {
         (axes.id, field): spec
-        for axes in figure.axes
+        for index, axes in enumerate(figure.axes)
         for field in ("x", "y", "y_right")
         if (spec := getattr(axes, field)) is not None
-        and (spec.major_step is not None or spec.minor_divisions is not None)
+        and (
+            spec.major_step is not None
+            or spec.minor_divisions is not None
+            or (spec.minor_ticks and len(typed_ticks(figure, index, field) or []) >= 2)
+        )
     }
     ranges = {key: s.limits for key, s in specs.items() if s.limits is not None}
     if len(ranges) == len(specs) or data is None:
@@ -529,6 +556,7 @@ def _draw_axes(
     places: Mapping[str, tuple] | None = None,
     dated: set[str] = frozenset(),
     skipped: set[str] = frozenset(),
+    x_log: bool = False,
 ) -> list[tuple[MplAxes, str, AxisSpec]]:
     """Draw one panel; returns its axes whose ticks are still to be placed."""
     if axes.title is not None:
@@ -557,7 +585,7 @@ def _draw_axes(
         # The breaks of the y axis are the left one's.
         cut = breaks if target is ax else (breaks[0], [])
         place = (places or {}).get(artist.id)
-        _draw_artist(artist, target, data, artists, comma, cut, x_limits, place)
+        _draw_artist(artist, target, data, artists, comma, cut, x_limits, place, x_log)
 
     if axes.legend.visible:
         _draw_legend(axes.legend, ax, right).set_gid(axes.id)
@@ -725,7 +753,9 @@ def _mark_peaks(
             room = LABEL_ROOM if how.labels else MARK_ROOM
             rooms[target] = max(room, rooms.get(target, 0.0))
     for target, room in rooms.items():  # for what stands at the outermost ones
-        target.margins(y=room)
+        # tight=None: by default margins() would also stop a style such as
+        # "classic" from rounding the limits, of both axes.
+        target.margins(y=room, tight=None)
 
 
 def _draw_artist(
@@ -737,6 +767,7 @@ def _draw_artist(
     cut: tuple[Breaks, Breaks] = ([], []),
     x_limits: tuple[float, float] | None = None,
     place: tuple | None = None,
+    x_log: bool = False,
 ) -> None:
     """Draw one artist; `artists` finds the plots that fits and residuals
     refer to, wherever in the figure they are."""
@@ -789,9 +820,9 @@ def _draw_artist(
     elif isinstance(artist, AllanDeviationPlot):
         _draw_allan(artist, ax, data, common, cut)
     elif isinstance(artist, FunctionPlot):
-        _draw_function(artist, ax, common, cut, *place)
+        _draw_function(artist, ax, common, cut, *place, x_log)
     elif isinstance(artist, FitCurve):
-        _draw_fit(artist, ax, data, artists, common, cut, x_limits)
+        _draw_fit(artist, ax, data, artists, common, cut, x_limits, x_log)
     elif isinstance(artist, ResidualPlot):
         _draw_residuals(artist, ax, data, artists, common, cut)
     else:
@@ -1167,6 +1198,7 @@ def _draw_function(
     cut: tuple[Breaks, Breaks],
     span: tuple[float, float] | None,
     sets: str,
+    x_log: bool,
 ) -> None:
     """The formula over `span`; nothing where it cannot be read or there is no
     range. `sets` says which limits it sets, as `function.sets_limits`."""
@@ -1174,7 +1206,8 @@ def _draw_function(
     if f is None or span is None:
         return
     low, high = span
-    xs = _samples(low, high, cut[0], ax.get_xscale() == "log" and low > 0)
+    # From the model: a panel that shares the axis may set its scale only later.
+    xs = _samples(low, high, cut[0], x_log and low > 0)
     if xs is None:
         return
     ys = f(xs)
@@ -1205,6 +1238,7 @@ def _draw_fit(
     common: dict,
     cut: tuple[Breaks, Breaks],
     x_limits: tuple[float, float] | None,
+    x_log: bool,
 ) -> None:
     """The fitted model across the ends given to it, else across its fit range,
     where there is data, or across all the data; nothing before a fit."""
@@ -1228,7 +1262,7 @@ def _draw_fit(
     # Evenly in log x for an Allan deviation, and over ends of the user's, which
     # may reach across decades.
     log = (
-        ax.get_xscale() == "log"
+        x_log
         and low > 0
         and (
             isinstance(target, AllanDeviationPlot)

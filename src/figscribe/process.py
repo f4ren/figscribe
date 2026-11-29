@@ -91,7 +91,7 @@ def processed(plot, shown: PlotData) -> PlotData:
 def divisor(how: str, x: np.ndarray, y: np.ndarray, rows: np.ndarray) -> float:
     """What normalised values are divided by: the largest of `rows`, or the
     area under them, by trapezoids with x in order."""
-    what = "maximum" if how == "max" else "area"
+    what = "a maximum" if how == "max" else "an area"
     by = np.nan
     if rows.any() and how == "max":
         by = float(np.max(y[rows]))
@@ -99,7 +99,7 @@ def divisor(how: str, x: np.ndarray, y: np.ndarray, rows: np.ndarray) -> float:
         order = np.argsort(x[rows], kind="stable")
         by = float(np.trapezoid(y[rows][order], x[rows][order]))
     if not by > 0:
-        raise ProcessError(f"normalising needs a {what} above zero")
+        raise ProcessError(f"normalising needs {what} above zero")
     return by
 
 

@@ -161,8 +161,10 @@ def test_normalised_to_the_area_after_smoothing(tmp_path: Path) -> None:
 
 def test_nothing_above_zero_cannot_be_normalised(tmp_path: Path) -> None:
     project, data, plot = made(tmp_path, y_conversion=Conversion(formula="x - 10"))
-    with pytest.raises(FitError, match="above zero"):
+    with pytest.raises(FitError, match="needs a maximum above zero"):
         set_processing(project, plot.id, "normalize", "max", data)
+    with pytest.raises(FitError, match="needs an area above zero"):
+        set_processing(project, plot.id, "normalize", "area", data)
 
 
 def test_the_axis_follows_into_normalised_values_and_back(tmp_path: Path) -> None:

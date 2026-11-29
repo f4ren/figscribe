@@ -40,16 +40,19 @@ from figscribe.model.breaks import breaks_blocked, line_breaks, own_breaks
 from figscribe.model.data import ArrayRef, ColumnRef, CsvSource, DataSource, Hdf5Source
 from figscribe.model.figure import Figure
 from figscribe.model.project import Project
-from figscribe.model.sharing import sharing_group, typed_limits
+from figscribe.model.sharing import sharing_group, typed_limits, typed_ticks
 from figscribe.model.styles import style_problems
 from figscribe.model.timeaxes import (
     SINCE_START,
     IsTime,
     as_dates,
     date_axis,
+    is_day,
+    marked_places,
     not_on_dates,
     peaks_on_dates,
     time_columns_of,
+    unshowable,
 )
 from figscribe.times import date_text
 
@@ -118,6 +121,9 @@ def validate_references(
             _check_axis_ticks(figure, ai, apath, issues)
             _check_minor_grid(axes, apath, issues)
             _check_date_axes(figure, ai, apath, is_time, issues)
+            _check_unshowable(figure, ai, apath, is_time, issues)
+            _check_ranges(figure, ai, apath, data, is_time, issues)
+            _check_far_marks(figure, ai, apath, data, is_time, issues)
 
             artists_by_id = {a.id: a for a in axes.artists}
             for field, why in style_problems(axes):
@@ -166,6 +172,14 @@ def validate_references(
                 if dates_why is None and peaks_on_dates(figure, ai, artist, is_time):
                     why = f"there are no peaks over dates; {SINCE_START}"
                     issues.append(ReferenceIssue(tpath, artist.id, why))
+                if drawn is not None and isinstance(artist, FitCurve | ResidualPlot):
+                    # Fits and residuals of what cannot be computed.
+                    from figscribe.process import not_computable
+
+                    why = not_computable(figure, drawn).get(artist.id)
+                    if why is not None:
+                        why = f"is not drawn: {why}"
+                        issues.append(ReferenceIssue(tpath, artist.id, why))
                 if drawn is not None and isinstance(artist, FITTABLE):
                     # Imported here: the data package imports the model.
                     from figscribe.process import cannot_compute
@@ -861,6 +875,148 @@ def _check_date_axes(
                 )
 
 
+def _check_unshowable(
+    figure: Figure,
+    index: int,
+    path: str,
+    is_time: IsTime,
+    issues: list[ReferenceIssue],
+) -> None:
+    for obj, field, what in unshowable(figure, index, is_time):
+        if field is not None and field[1] == "limits":
+            if not date_axis(figure, index, field[0], is_time):
+                continue  # told with the other ranges
+        if field is None:
+            why = (
+                "is not drawn: its place is no date, perhaps typed for numbers; "
+                "set it again"
+            )
+        else:
+            kind = "no date" if date_axis(figure, index, field[0], is_time) else None
+            kind = kind or "at or below zero, which a log scale does not show"
+            why = f"{what} {'is' if field[1] == 'limits' else 'are'} {kind}"
+        issues.append(ReferenceIssue(path, obj.id, why))
+
+
+def _check_ranges(
+    figure: Figure,
+    index: int,
+    path: str,
+    data,
+    is_time: IsTime,
+    issues: list[ReferenceIssue],
+) -> None:
+    """A typed range with all the data on one side of it, such as one left from
+    another version of the file, shows none of them."""
+    axes = figure.axes[index]
+    for field, name in (("x", "x"), ("y", "y"), ("y_right", "right y")):
+        spec = getattr(axes, field)
+        if spec is None or spec.limits is None:
+            continue
+        low, high = sorted(spec.limits)
+        log = any(
+            getattr(figure.axes[i], field).scale == "log"
+            for i in sharing_group(figure, index, field)
+        )
+        if date_axis(figure, index, field, is_time) and not (
+            is_day(low) and is_day(high)
+        ):
+            continue  # told as no date
+        if log and low <= 0 and not date_axis(figure, index, field, is_time):
+            why = (
+                f"the typed {name} range reaches zero or below, which a log scale "
+                "does not show"
+            )
+            issues.append(ReferenceIssue(f"{path}.{field}.limits", axes.id, why))
+            continue
+        if data is None:
+            continue
+        values = _plotted(figure, index, field, data, is_time)
+        if not values or not (max(values)[1] < low or min(values)[0] > high):
+            continue
+        dates = date_axis(figure, index, field, is_time)
+        ends = (date_text(end) if dates else f"{end:g}" for end in (low, high))
+        why = f"the typed {name} range {' to '.join(ends)} shows none of the data"
+        issues.append(ReferenceIssue(f"{path}.{field}.limits", axes.id, why))
+
+
+FAR_DAYS = 3650.0
+"""How far from the data, in days, a mark on a date axis has to be, and ten
+times their span, to be taken for a number typed for another axis."""
+
+
+def _check_far_marks(
+    figure: Figure,
+    index: int,
+    path: str,
+    data,
+    is_time: IsTime,
+    issues: list[ReferenceIssue],
+) -> None:
+    """A number such as 12 is a date too, in January 1970: a mark left from a
+    numeric axis stretches a date axis over decades."""
+    if data is None:
+        return
+    axes = figure.axes[index]
+    for artist in axes.artists:
+        if not artist.visible:
+            continue
+        for value, field in marked_places(axes, artist):
+            if not date_axis(figure, index, field, is_time) or not is_day(value):
+                continue
+            plotted = _plotted(figure, index, field, data, is_time)
+            if not plotted:
+                continue
+            low, high = plotted[0]
+            if max(low - value, value - high) > max(FAR_DAYS, 10 * (high - low)):
+                why = (
+                    "lies years away from the data, perhaps typed for numbers; "
+                    "set it again"
+                )
+                issues.append(ReferenceIssue(path, artist.id, why))
+                break
+
+
+def _plotted(
+    figure: Figure, index: int, field: str, data, is_time: IsTime
+) -> list[tuple[float, float]]:
+    """(lowest, highest) of what each plot of data draws against the axis, its
+    panel's or one sharing it."""
+    # Imported here: the data package imports the model.
+    import numpy as np
+
+    from figscribe.convert import convert, plot_data, within
+
+    name = "x" if field == "x" else "y"
+    found = []
+    for i in sharing_group(figure, index, field):
+        axes = figure.axes[i]
+        for artist in axes.artists:
+            right = artist.axis == "right" and axes.y_right is not None
+            if name == "y" and right != (field == "y_right"):
+                continue
+            if not artist.visible or not_on_dates(figure, i, artist, is_time):
+                continue
+            try:
+                if isinstance(artist, Histogram) and name == "x":
+                    values = convert(data(artist.values), artist.x_conversion)
+                    values = values[within(values, artist.x_range)]
+                elif isinstance(artist, FIT_TARGETS):
+                    shown = plot_data(artist, data)
+                    values = getattr(shown, name)[shown.used]
+                else:
+                    continue
+            except Exception:  # a file changed or gone, among others
+                continue  # what cannot be read or computed is told elsewhere
+            values = np.asarray(values, dtype=float)
+            values = values[np.isfinite(values)]
+            if values.size:
+                found.append((float(values.min()), float(values.max())))
+    if not found:
+        return []
+    return [(min(a for a, _ in found), max(b for _, b in found))]
+
+
 def _check_unique_ids(project: Project, issues: list[ReferenceIssue]) -> None:
     seen: dict[str, str] = {}
     for si, source in enumerate(project.sources):
@@ -1060,7 +1216,8 @@ def _check_axis_ticks(
         if spec.limits is not None:
             counted = as_drawn(figure, index, name, spec)
             interval = counted_interval(counted, spec.limits)
-            problem = too_many_ticks(spec, interval, spec.limits)
+            typed = typed_ticks(figure, index, name)
+            problem = too_many_ticks(spec, interval, spec.limits, typed)
             if problem is not None:
                 field, message = problem
                 issues.append(

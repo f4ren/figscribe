@@ -12,6 +12,8 @@ from matplotlib.dates import date2num
 from figscribe.commands import find, same_range
 from figscribe.fit import FitError, add_fit, refit
 from figscribe.io import load_data
+from figscribe.io.csvfile import csv_source
+from figscribe.io.refresh import describe_change, reread
 from figscribe.model import (
     Annotation,
     ArrayRef,
@@ -23,8 +25,10 @@ from figscribe.model import (
     Histogram,
     ImagePlot,
     LinePlot,
+    Peaks,
     PredefinedFit,
     ReferenceLine,
+    ShadedSpan,
     validate_references,
 )
 from figscribe.units import set_conversion, set_range
@@ -196,4 +200,95 @@ def test_an_area_over_dates_is_not_computed(tmp_path: Path) -> None:
     project, _ = project_of(tmp_path, line(normalize="area"))
     assert any("area over dates" in p for p in _problems(project, tmp_path))
     project, _ = project_of(tmp_path, line(normalize="max"))
+    assert _problems(project, tmp_path) == []
+
+
+@pytest.mark.parametrize(
+    ("field", "limits", "told"),
+    [
+        ("x", (1.0, 2.0), "x range 1970-01-02 to 1970-01-03"),
+        ("y", (100.0, 200.0), "y range 100 to 200"),
+        ("y", (200.0, 100.0), "y range 100 to 200"),  # reversed
+    ],
+)
+def test_a_typed_range_without_data_is_listed(tmp_path, field, limits, told) -> None:
+    project, _ = project_of(tmp_path, line(), **{field: AxisSpec(limits=limits)})
+    problems = _problems(project, tmp_path)
+    assert any(told in p and "none of the data" in p for p in problems), problems
+
+
+def test_a_range_with_some_data_is_fine(tmp_path: Path) -> None:
+    ends = (_day("2026-11-01T22:00"), _day("2026-11-01T22:10"))
+    project, _ = project_of(
+        tmp_path, line(), x=AxisSpec(limits=ends), y=AxisSpec(limits=(0.0, 20.05))
+    )
+    assert _problems(project, tmp_path) == []
+
+
+def test_a_range_on_a_shared_axis_counts_every_panel(tmp_path: Path) -> None:
+    project, ref = project_of(tmp_path, line())
+    figure = project.figures[0]
+    figure.layout = GridLayout(rows=2, share_x="col")
+    figure.axes.append(Axes(row=1, artists=[LinePlot(x=ref("time"), y=ref("p"))]))
+    figure.axes[0].artists.clear()
+    figure.axes[0].x = AxisSpec(limits=(1.0, 2.0))
+    assert any("none of the data" in p for p in _problems(project, tmp_path))
+
+
+def test_a_new_version_that_turns_numbers_into_dates_is_told(tmp_path) -> None:
+    path = tmp_path / "log.csv"
+    path.write_text("time,T\n1,20\n2,21\n")
+    old = csv_source(path, tmp_path)
+    path.write_text("time,T\n2026-11-01,20\n2026-11-02,21\n")
+    new = reread(old, tmp_path)
+    assert "time is now dates" in describe_change(old, new)
+    assert "time is no longer dates" in describe_change(new, old)
+
+
+def test_back_to_dates_with_a_fit_moves_what_is_normalised(tmp_path: Path) -> None:
+    """The area is taken over x: the way back changes the values, with a fit
+    as without."""
+    found = []
+    for name, fitted in (("without", False), ("with", True)):
+        folder = tmp_path / name
+        folder.mkdir()
+        project, _ = project_of(
+            folder,
+            line(x_conversion=HOUR, normalize="area", peaks=Peaks(prominence=0.5)),
+            y=AxisSpec(limits=(0.0, 2.0)),
+        )
+        plot = project.figures[0].axes[0].artists[0]
+        data = load_data(project, folder)
+        if fitted:
+            fit = FitCurve(target=plot.id, model=PredefinedFit(name="linear"))
+            add_fit(project, fit).apply(project)
+            refit(project, fit.id, data).apply(project)
+        set_conversion(project, plot.id, "x", None, data).apply(project)
+        panel = project.figures[0].axes[0]
+        found.append((panel.y.limits, panel.artists[0].peaks.prominence))
+    without, with_a_fit = found
+    assert without[0] != (0.0, 2.0)  # an hour is a 24th of a day
+    np.testing.assert_allclose(with_a_fit[0], without[0])
+    assert with_a_fit[1] == pytest.approx(without[1])
+
+
+@pytest.mark.parametrize(
+    "mark",
+    [
+        ReferenceLine(orientation="vertical", at=12.0),
+        ShadedSpan(orientation="vertical", start=1.0, end=3.0),
+        Annotation(text="n", position=(2.0, 20.0)),
+    ],
+    ids=["a line", "a range", "a note"],
+)
+def test_a_mark_left_from_numbers_is_listed(tmp_path: Path, mark) -> None:
+    """Typed as 12 for a column that is now dates, it is a day in 1970: drawn,
+    with the data pressed against the end of the axis."""
+    project, _ = project_of(tmp_path, line(), lambda ref: mark)
+    assert any("years away from the data" in p for p in _problems(project, tmp_path))
+
+
+def test_a_mark_a_month_after_the_data_is_no_problem(tmp_path: Path) -> None:
+    mark = ReferenceLine(orientation="vertical", at=_day("2026-12-02"))
+    project, _ = project_of(tmp_path, line(), lambda ref: mark)
     assert _problems(project, tmp_path) == []
