@@ -2076,7 +2076,8 @@ Waits for the user's word (2026-11-27). It carries everything under
    runtime in front of the AppImage is not named.
 2. Version 0.4.0; date the changelog's section, and say first that a project
    saved with 0.3.0 after a change of a fit's data may hold an old curve:
-   *Fit again with the current data*.
+   *Fit again with the current data*. *Done* (2026-11-29) but for the date,
+   which is added to the `## 0.4.0` heading on the day of the release.
 3. `develop` into `main`, tag `v0.4.0`, the GitHub release (PyPI and the
    installers); install one and open an example.
 4. Tell the lab user: their requests of 2026-11-04 are in it.

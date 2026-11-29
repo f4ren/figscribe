@@ -21,10 +21,6 @@ comma, *Use another file…*, and many fixes.
 
 ### New and changed
 
-- Fixed (in 0.3.0 too): the AppImage carried the GNU readline library, which is
-  under the GPL and which figscribe does not use. It is left out, and the
-  AppImage's license notices now name the system libraries it takes from the
-  machine it is built on (decision 0084).
 - **Baseline and peaks.** A constant, straight line or polynomial fitted in
   the x ranges you give (stretches without peaks) is subtracted before smoothing
   and normalising; peaks (or dips) of the values shown are marked with their x
@@ -115,6 +111,10 @@ comma, *Use another file…*, and many fixes.
 
 ### Fixed
 
+- Fixed (in 0.3.0 too): the AppImage carried the GNU readline library, which is
+  under the GPL and which figscribe does not use. It is left out, and the
+  AppImage's license notices now name the system libraries it takes from the
+  machine it is built on (decision 0084).
 - Fixed: a NumPy file of `datetime64` was read as large integers.
 - Fixed (in 0.3.0 too): preview and Python script differed for a formula with
   powers in the last bit, which showed in poorly determined fits; for curves on
