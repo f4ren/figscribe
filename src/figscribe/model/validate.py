@@ -1006,7 +1006,7 @@ def _plotted(
                     values = getattr(shown, name)[shown.used]
                 else:
                     continue
-            except (ValueError, KeyError, IndexError):
+            except Exception:  # a file changed or gone, among others
                 continue  # what cannot be read or computed is told elsewhere
             values = np.asarray(values, dtype=float)
             values = values[np.isfinite(values)]
