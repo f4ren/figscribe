@@ -293,6 +293,7 @@ def too_many_ticks(
     spec: AxisSpec,
     interval: tuple[float, float],
     named: tuple[float, float] | None = None,
+    typed: list[float] | None = None,
 ) -> tuple[str, str] | None:
     """The field to blame and why, if the axis's own tick step or divisions
     would place more ticks within `interval` than can be drawn; None if not.
@@ -300,7 +301,8 @@ def too_many_ticks(
     Matplotlib only warns about such counts and then spends minutes drawing
     them. Ticks it places on its own are never this many, so only what the
     model sets is counted, and only ticks inside the range, as the user sees.
-    `named` is the range the message names, where it is not `interval`.
+    `named` is the range the message names, where it is not `interval`;
+    `typed` the ticks of the axis, which a panel sharing it may have set.
     """
     low, high = sorted(interval)
     how = scaling(spec) or ("*", "1")
@@ -315,10 +317,11 @@ def too_many_ticks(
                 f"major ticks every {shown(spec.major_step, how)} {span} would be "
                 f"{_number(count)} major ticks; at most {MAX_MAJOR_TICKS} can be drawn",
             )
-    if _follow_typed_ticks(spec):
+    ticks = _ticks_of(spec, typed)
+    if _follow_typed_ticks(spec, ticks):
         # Matplotlib's own minor ticks, four or five to the distance of the
         # first two typed ticks, however far the range reaches beyond them.
-        major = abs(spec.ticks[1] - spec.ticks[0])
+        major = abs(ticks[1] - ticks[0])
         count = (high - low) / major * 4 if major > 0 else 0.0
         if count > MAX_MINOR_TICKS:
             return (
@@ -332,8 +335,8 @@ def too_many_ticks(
         return None
     if spec.ticks is None and spec.major_step is not None:
         major = spec.major_step
-    elif spec.ticks is not None and len(spec.ticks) >= 2:
-        major = abs(spec.ticks[1] - spec.ticks[0])  # what AutoMinorLocator uses
+    elif ticks is not None and len(ticks) >= 2:
+        major = abs(ticks[1] - ticks[0])  # what AutoMinorLocator uses
     elif spec.scale == "linear":
         auto = AutoLocator().tick_values(low, high)
         major = auto[1] - auto[0]
@@ -350,14 +353,22 @@ def too_many_ticks(
     return None
 
 
-def _follow_typed_ticks(spec: AxisSpec) -> bool:
+def _ticks_of(spec: AxisSpec, typed: list[float] | None) -> list[float] | None:
+    """The typed ticks the axis of `spec` has; a major step set there takes
+    the place of a partner's."""
+    if spec.ticks is None and spec.major_step is not None:
+        return None
+    return spec.ticks if typed is None else typed
+
+
+def _follow_typed_ticks(spec: AxisSpec, ticks: list[float] | None) -> bool:
     """Whether Matplotlib places minor ticks by the typed major ones."""
     return (
         spec.minor_ticks
         and spec.minor_divisions is None
         and spec.scale == "linear"
-        and spec.ticks is not None
-        and len(spec.ticks) >= 2
+        and ticks is not None
+        and len(ticks) >= 2
     )
 
 
@@ -373,10 +384,14 @@ def _number(count: float) -> str:
     return f"{count:.0f}" if math.isfinite(count) else "countless"
 
 
-def ticks_that_fit(spec: AxisSpec, interval: tuple[float, float]) -> AxisSpec:
+def ticks_that_fit(
+    spec: AxisSpec,
+    interval: tuple[float, float],
+    typed: list[float] | None = None,
+) -> AxisSpec:
     """`spec` without the tick step or divisions that would give too many
     ticks within `interval`; Matplotlib then places those ticks itself."""
-    while (problem := too_many_ticks(spec, interval)) is not None:
+    while (problem := too_many_ticks(spec, interval, typed=typed)) is not None:
         off = False if problem[0] == "minor_ticks" else None
         spec = spec.model_copy(update={problem[0]: off})
     return spec

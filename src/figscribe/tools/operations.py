@@ -61,6 +61,7 @@ from figscribe.model import (
     validate_references,
 )
 from figscribe.model.artists import Artist
+from figscribe.model.sharing import typed_ticks
 from figscribe.render import render
 from figscribe.render.figure import style_context, tick_ranges
 from figscribe.render.ticks import as_drawn, counted_interval, too_many_ticks
@@ -435,7 +436,8 @@ class Toolbox:
                     counted = as_drawn(figure, index, field, spec)
                     whole = ranges[axes.id, field]
                     interval = counted_interval(counted, whole)
-                    problem = too_many_ticks(spec, interval, whole)
+                    typed = typed_ticks(figure, index, field)
+                    problem = too_many_ticks(spec, interval, whole, typed)
                     if problem is not None:
                         problems[axes.id, field] = f"{field} axis: {problem[1]}"
         return problems

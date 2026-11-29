@@ -50,7 +50,7 @@ from figscribe.model import (
 )
 from figscribe.model.artists import LIKE_THE_PLOT
 from figscribe.model.breaks import Breaks, effective_breaks, line_breaks
-from figscribe.model.sharing import sharing_group, typed_limits
+from figscribe.model.sharing import sharing_group, typed_limits, typed_ticks
 from figscribe.model.timeaxes import (
     IsTime,
     as_dates,
@@ -257,6 +257,7 @@ def _render(
         ticked: list[tuple[MplAxes, str, AxisSpec]] = []
         # By (gid, "x" or "y"): the other panels' settings for the same axis.
         shared: dict[tuple[str, str], list[AxisSpec]] = {}
+        typed: dict[tuple[str, str], list[float] | None] = {}
         twins: dict[int, MplAxes] = {}
         for i in creation_order(figure):
             axes = figure.axes[i]
@@ -295,6 +296,7 @@ def _render(
             for part, name, _ in drawn:
                 field = "y_right" if part.get_gid().endswith(RIGHT) else name
                 shared[part.get_gid(), name] = sharing_specs(figure, i, field)
+                typed[part.get_gid(), name] = typed_ticks(figure, i, field)
             ticked += drawn
             axs[i] = ax
 
@@ -325,10 +327,10 @@ def _render(
                 low, high = sorted(interval)
                 breaks, width, _ = broken[key]
                 visible = sum(b - a for a, b in pieces(breaks, low, high))
-                fitting = ticks_that_fit(spec, (low, low + visible))
+                fitting = ticks_that_fit(spec, (low, low + visible), typed[key])
                 broken_ticks[key] = _set_break_ticks(ax, name, fitting, breaks, width)
             else:
-                fitting = ticks_that_fit(spec, interval)
+                fitting = ticks_that_fit(spec, interval, typed[key])
             others = shared[key]
             comma = figure.decimal_comma
             if key in date_sides:
@@ -507,13 +509,13 @@ def tick_ranges(
     """
     specs = {
         (axes.id, field): spec
-        for axes in figure.axes
+        for index, axes in enumerate(figure.axes)
         for field in ("x", "y", "y_right")
         if (spec := getattr(axes, field)) is not None
         and (
             spec.major_step is not None
             or spec.minor_divisions is not None
-            or (spec.minor_ticks and len(spec.ticks or []) >= 2)
+            or (spec.minor_ticks and len(typed_ticks(figure, index, field) or []) >= 2)
         )
     }
     ranges = {key: s.limits for key, s in specs.items() if s.limits is not None}

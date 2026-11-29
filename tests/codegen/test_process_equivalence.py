@@ -31,6 +31,7 @@ from figscribe.model import (
     Smoothing,
     validate_references,
 )
+from figscribe.render.figure import render
 from tests.codegen.test_equivalence import _assert_same
 from tests.test_process import made
 from tests.timedata import log_file
@@ -375,3 +376,30 @@ def test_a_bad_range_for_a_log_axis_of_a_partner(tmp_path, log, inverted) -> Non
     _assert_same(project, tmp_path)
     problems = [i.message for i in validate_references(project, data)]
     assert any("typed x range reaches zero or below" in p for p in problems)
+
+
+@pytest.mark.parametrize("typed", [0, 1], ids=["typed on top", "typed below"])
+@pytest.mark.parametrize("divisions", [None, 5], ids=["automatic", "divisions"])
+def test_close_typed_ticks_on_one_of_two_shared_panels(
+    tmp_path, typed, divisions
+) -> None:
+    """The minor ticks of both follow them: thousands, unless left off."""
+    project, data, plot = made(tmp_path)
+    panels = [
+        Axes(
+            row=i,
+            x=AxisSpec(minor_divisions=divisions),
+            artists=[LinePlot(x=plot.x, y=plot.y)],
+        )
+        for i in range(2)
+    ]
+    panels[typed].x.ticks = [0.0, 0.01, 0.02]
+    figure = project.figures[0]
+    figure.axes = panels
+    figure.layout = GridLayout(rows=2, share_x="col")
+    drawn = render(figure, data)
+    for ax in drawn.axes:
+        assert len(ax.xaxis.get_minorticklocs()) <= 250
+    _assert_same(project, tmp_path)
+    problems = [i.message for i in validate_references(project, data)]
+    assert not any("Locator" in p for p in problems)

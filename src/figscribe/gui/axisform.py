@@ -36,6 +36,7 @@ from figscribe.gui.numbers import number, numbers
 from figscribe.gui.widgets import label
 from figscribe.model import AxisSpec
 from figscribe.model.breaks import breaks_blocked
+from figscribe.model.sharing import typed_ticks
 from figscribe.render.labels import unit_shown
 from figscribe.render.ticks import (
     PREFIXES,
@@ -468,6 +469,7 @@ class AxisForm:
         changed = self.spec.model_copy(update=values)
         interval = named = changed.limits or self.current()
         index = panel_index(self.panel.document, self.axes_id)
+        typed = None
         if interval and index is not None:  # a break's stretch has no ticks
             # The figure as it would be: a wider range can bring a break into view.
             figure = self.panel.document.figure
@@ -476,7 +478,8 @@ class AxisForm:
             figure = figure.model_copy(update={"axes": panels})
             counted = as_drawn(figure, index, self.field, changed)
             interval = counted_interval(counted, interval)
-        problem = too_many_ticks(changed, interval, named) if interval else None
+            typed = typed_ticks(figure, index, self.field)
+        problem = too_many_ticks(changed, interval, named, typed) if interval else None
         if problem is not None:  # left as typed, to be corrected
             message = problem[1]
             self.panel.report(f"{message[0].upper()}{message[1:]}.")

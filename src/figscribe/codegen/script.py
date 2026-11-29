@@ -74,7 +74,7 @@ from figscribe.model import (
     SheetSource,
 )
 from figscribe.model.breaks import Breaks, effective_breaks
-from figscribe.model.sharing import sharing_group, typed_limits
+from figscribe.model.sharing import sharing_group, typed_limits, typed_ticks
 from figscribe.model.timeaxes import (
     as_dates,
     date_axis,
@@ -860,6 +860,13 @@ class _Writer:
         renderer leaves out because they would give too many ticks."""
         ranges = tick_ranges(self.figure, self.data)
 
+        typed = {
+            (axes.id, field): typed_ticks(self.figure, index, field)
+            for index, axes in enumerate(self.figure.axes)
+            for field in ("x", "y", "y_right")
+            if getattr(axes, field) is not None
+        }
+
         def counted(key: tuple[str, str], spec: AxisSpec):
             breaks = self.broken.get(key, ([],))[0]  # as the renderer drew them
             drawn = spec.model_copy(update={"breaks": breaks})
@@ -867,7 +874,9 @@ class _Writer:
 
         return {
             (axes.id, field): (
-                ticks_that_fit(spec, counted((axes.id, field), spec))
+                ticks_that_fit(
+                    spec, counted((axes.id, field), spec), typed[axes.id, field]
+                )
                 if (axes.id, field) in ranges
                 else spec
             )

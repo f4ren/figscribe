@@ -40,7 +40,7 @@ from figscribe.model.breaks import breaks_blocked, line_breaks, own_breaks
 from figscribe.model.data import ArrayRef, ColumnRef, CsvSource, DataSource, Hdf5Source
 from figscribe.model.figure import Figure
 from figscribe.model.project import Project
-from figscribe.model.sharing import sharing_group, typed_limits
+from figscribe.model.sharing import sharing_group, typed_limits, typed_ticks
 from figscribe.model.styles import style_problems
 from figscribe.model.timeaxes import (
     SINCE_START,
@@ -1216,7 +1216,8 @@ def _check_axis_ticks(
         if spec.limits is not None:
             counted = as_drawn(figure, index, name, spec)
             interval = counted_interval(counted, spec.limits)
-            problem = too_many_ticks(spec, interval, spec.limits)
+            typed = typed_ticks(figure, index, name)
+            problem = too_many_ticks(spec, interval, spec.limits, typed)
             if problem is not None:
                 field, message = problem
                 issues.append(
