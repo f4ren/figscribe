@@ -63,6 +63,7 @@ def license_problem(system: str) -> str | None:
             "matplotlib",
             "crates.io/crates/calamine/",  # the Rust code in the readers
             "HDF5 (Hierarchical Data Format 5)",
+            *(("libglib2.0-0",) if system == "Linux" else ()),
         ):
             if word not in text:
                 return f"{notices} does not mention {word}"
@@ -70,10 +71,12 @@ def license_problem(system: str) -> str | None:
 
 
 def unwanted_library() -> str | None:
-    """A library of a copyleft license that is in no wheel of Pillow's and must
-    not be collected from the build machine either (see notices.PARTS)."""
+    """A library that must not be collected from the build machine: those under a
+    copyleft license that are in no wheel of Pillow's (see notices.PARTS), and
+    GNU readline, which is under the GPL."""
+    words = ("imagequant", "fribidi", "libreadline", "libhistory", "readline.cpython")
     for path in FROZEN.rglob("*"):
-        if any(word in path.name.lower() for word in ("imagequant", "fribidi")):
+        if any(word in path.name.lower() for word in words):
             if path.suffix.lower() not in (".py", ".pyc", ".pyi"):
                 return f"{path} must not be in the installer"
     return None
