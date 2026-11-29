@@ -30,9 +30,10 @@ release open in every later one.
 - Fixed (in 0.3.0 too): preview and Python script differed for a formula with
   powers in the last bit, which showed in poorly determined fits; for curves on
   a linear panel sharing the x axis of a logarithmic one; for minor ticks off
-  on one of two panels sharing a broken axis; and, under `classic`, for ranges
-  of panels sharing an axis.
-  A fit saved before keeps its result; fit again where the two differ.
+  on one of two panels sharing a broken axis; and, under `classic` and other
+  styles that round ranges, for panels that share an axis or hold only a
+  reference line. A fit saved before keeps its result; fit again where the two
+  differ.
 - Fixed (in 0.3.0 too): typed ticks much closer together than the axis range
   made Matplotlib place up to millions of minor ticks, and the window stopped
   responding; they are left out and listed now.
