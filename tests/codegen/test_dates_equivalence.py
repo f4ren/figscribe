@@ -33,14 +33,17 @@ from figscribe.model import (
     ImagePlot,
     Legend,
     LinePlot,
+    Peaks,
     PredefinedFit,
     Project,
+    Reduction,
     ReferenceLine,
     ScatterPlot,
     ShadedSpan,
     Smoothing,
     validate_references,
 )
+from figscribe.render.figure import render
 from figscribe.units import set_conversion
 from tests.codegen.test_equivalence import _assert_same
 from tests.hdf5files import write_h5
@@ -525,4 +528,19 @@ def test_rounded_limits_of_shared_date_axes(tmp_path) -> None:
     figure.axes.append(Axes(row=1, artists=[ScatterPlot(x=data.x, y=data.y)]))
     figure.axes.append(Axes(row=2))
     figure.layout = GridLayout(rows=3, share_x="col")
+    _assert_same(project, tmp_path)
+
+
+def test_a_date_axis_still_set_to_log_has_no_flood_of_minor_ticks(tmp_path) -> None:
+    """Nothing is drawn, so the axis starts at 1970, and the ticks typed are
+    days apart: minor ticks between them would be thousands."""
+    project, _ = project_of(
+        tmp_path,
+        lambda ref: ScatterPlot(x=ref("time"), y=ref("T"), peaks=Peaks()),
+        x=AxisSpec(scale="log", ticks=[20588.8, 20600.8, 20612.8]),
+    )
+    plot = project.figures[0].axes[0].artists[0]
+    plot.reduction = Reduction(count=4)
+    drawn = render(project.figures[0], load_data(project, tmp_path))
+    assert len(drawn.axes[0].xaxis.get_minorticklocs()) <= 250
     _assert_same(project, tmp_path)

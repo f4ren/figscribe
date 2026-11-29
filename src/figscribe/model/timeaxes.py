@@ -263,7 +263,11 @@ def showable(figure: Figure, is_time: IsTime) -> Figure:
                 keep = [
                     n
                     for n, tick in enumerate(spec.ticks)
-                    if (tick > 0 if spec.scale == "log" else is_day(tick))
+                    if (
+                        is_day(tick)
+                        if date_axis(figure, i, field, is_time)
+                        else tick > 0
+                    )
                 ]
                 labels = spec.tick_labels
                 update = {
@@ -273,6 +277,13 @@ def showable(figure: Figure, is_time: IsTime) -> Figure:
                     else [labels[n] for n in keep if n < len(labels)],
                 }
             specs[field] = spec.model_copy(update=update)
+        for field in ("x", "y", "y_right"):
+            spec = specs.get(field, getattr(axes, field))
+            # A date axis stays linear, also for what asks the model, such as
+            # the check for ticks too close together.
+            if spec is not None and spec.scale != "linear":
+                if date_axis(figure, i, field, is_time):
+                    specs[field] = spec.model_copy(update={"scale": "linear"})
         gone = {obj.id for obj, path, _ in bad if path is None}
         artists = []
         for artist in axes.artists:
