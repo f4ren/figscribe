@@ -464,6 +464,40 @@ def test_a_license_text_that_is_not_there_stops_the_build(tmp_path: Path) -> Non
         )
 
 
+def test_a_reference_by_a_longer_name_finds_the_text(tmp_path: Path) -> None:
+    """Some copyright files write GPL-2.0 for the file Ubuntu calls GPL-2."""
+    (tmp_path / "LGPL-2").write_text("GNU LIBRARY GENERAL PUBLIC LICENSE")
+    (tmp_path / "Apache-2.0").write_text("Apache License")
+
+    text = notices.system_notices(
+        [Path("libthai.so.0")],
+        find=lambda path: _package(
+            "libthai0",
+            "/usr/share/common-licenses/LGPL-2.0 and\n"
+            "/usr/share/common-licenses/LGPL-2, /usr/share/common-licenses/Apache-2.0.",
+        ),
+        common=tmp_path,
+    )
+
+    assert text.count("GNU LIBRARY GENERAL PUBLIC LICENSE") == 1
+    assert "Apache License" in text
+
+
+def test_every_missing_license_text_is_named_at_once(tmp_path: Path) -> None:
+    with pytest.raises(SystemExit) as stopped:
+        notices.system_notices(
+            [Path("libthai.so.0")],
+            find=lambda path: _package(
+                "libthai0",
+                "/usr/share/common-licenses/Nobody-1 "
+                "/usr/share/common-licenses/Nobody-2.0",
+            ),
+            common=tmp_path,
+        )
+
+    assert "Nobody-1" in str(stopped.value) and "Nobody-2.0" in str(stopped.value)
+
+
 @pytest.mark.parametrize(
     "name",
     ["libreadline.so.8", "libhistory.so.8", "readline.cpython-313-linux-gnu.so"],

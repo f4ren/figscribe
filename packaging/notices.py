@@ -501,6 +501,21 @@ def system_notices(
             r"/usr/share/common-licenses/([A-Za-z0-9.+-]*[A-Za-z0-9+])",
             package.copyright,
         )
+    texts_referred, missing = {}, []
+    for name in sorted(set(referred)):
+        # Some copyright files write GPL-2.0 for the file called GPL-2.
+        names = [name, name.removesuffix(".0")]
+        there = next((n for n in names if (common / n).is_file()), None)
+        if there is None:
+            missing.append(str(common / name))
+        else:
+            texts_referred[there] = (common / there).read_text(
+                encoding="utf-8", errors="replace"
+            )
+    if missing:
+        raise SystemExit(
+            f"copyright files refer to {', '.join(missing)}, which is not there"
+        )
     sections = [
         _section(
             "Libraries from the Linux build machine",
@@ -508,12 +523,8 @@ def system_notices(
         ),
         *texts,
     ]
-    for name in sorted(set(referred)):
-        path = common / name
-        if not path.is_file():
-            raise SystemExit(f"a copyright file refers to {path}, which is not there")
-        text = path.read_text(encoding="utf-8", errors="replace").strip("\n")
-        sections.append(_section(f"License text: {name}", text))
+    for name, text in sorted(texts_referred.items()):
+        sections.append(_section(f"License text: {name}", text.strip("\n")))
     return "\n".join(sections)
 
 
