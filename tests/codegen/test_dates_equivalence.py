@@ -38,6 +38,7 @@ from figscribe.model import (
     ReferenceLine,
     ScatterPlot,
     ShadedSpan,
+    Smoothing,
     validate_references,
 )
 from figscribe.units import set_conversion
@@ -462,3 +463,49 @@ def test_numpy_arrays_beside_an_array_of_dates(tmp_path: Path) -> None:
     source = numpy_source(tmp_path / "t.npz", tmp_path, array="t")
     image = ImagePlot(data=ArrayRef(source=source.id, key="z"))
     _assert_same(_project(source, Axes(artists=[image])), tmp_path)
+
+
+FAR = 1.7e9  # such as seconds since 1970, left from a column of numbers
+
+
+@pytest.mark.parametrize(
+    "left",
+    [
+        {"x": AxisSpec(limits=(-1036800.0, 7257600.0))},
+        {"x": AxisSpec(limits=(0.0, FAR))},
+        {"x": AxisSpec(ticks=[-1e6, 20758.5, FAR], tick_labels=["a", "b", "c"])},
+        {"x": AxisSpec(ticks=[FAR])},
+        {"mark": ReferenceLine(orientation="vertical", at=-1e6)},
+        {"mark": ShadedSpan(orientation="vertical", start=20758.9, end=FAR)},
+        {"mark": Annotation(text="n", position=(FAR, 20.0))},
+        {"range": (-1e7, FAR)},
+        {"y": AxisSpec(scale="log", ticks=[-5.0, -1.0]), "nothing": True},
+    ],
+    ids=[
+        "limits", "huge limits", "some ticks", "no tick left", "a line", "a span",
+        "a note", "a plot's range", "negative ticks on an empty log axis",
+    ],
+)  # fmt: skip
+def test_places_an_axis_cannot_show_leave_the_figure_drawn(tmp_path, left) -> None:
+    source, ref = _log(tmp_path)
+    plot = LinePlot(x=ref("time"), y=ref("T"), x_range=left.get("range"))
+    artists = [] if "nothing" in left else [plot]
+    artists += [left["mark"]] if "mark" in left else []
+    axes = {name: left[name] for name in ("x", "y") if name in left}
+    project = _project(source, Axes(artists=artists, **axes))
+    _assert_same(project, tmp_path)
+    if "range" not in left:
+        data = load_data(project, tmp_path)
+        assert validate_references(project, data)
+
+
+def test_residuals_of_a_fit_that_cannot_be_computed_are_listed(tmp_path) -> None:
+    from tests.test_process import made
+
+    project, data, plot = made(tmp_path)
+    fit = FitCurve(target=plot.id, model=PredefinedFit(name="linear"))
+    add_fit(project, fit, residuals=True).apply(project)
+    plot.smoothing = Smoothing(window=99)
+    listed = [i.object_id for i in validate_references(project, data)]
+    residual = project.figures[0].axes[1].artists[0]
+    assert {plot.id, fit.id, residual.id} <= set(listed)

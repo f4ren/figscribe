@@ -315,6 +315,19 @@ def too_many_ticks(
                 f"major ticks every {shown(spec.major_step, how)} {span} would be "
                 f"{_number(count)} major ticks; at most {MAX_MAJOR_TICKS} can be drawn",
             )
+    if _follow_typed_ticks(spec):
+        # Matplotlib's own minor ticks, four or five to the distance of the
+        # first two typed ticks, however far the range reaches beyond them.
+        major = abs(spec.ticks[1] - spec.ticks[0])
+        count = (high - low) / major * 4 if major > 0 else 0.0
+        if count > MAX_MINOR_TICKS:
+            return (
+                "minor_ticks",
+                f"minor ticks between ticks {shown(major, how)} apart {span} would "
+                f"be {_number(count)} minor ticks; at most {MAX_MINOR_TICKS} can be "
+                "drawn",
+            )
+        return None
     if spec.minor_divisions is None or minor_ticks(spec)[0] not in ("parts", "step"):
         return None
     if spec.ticks is None and spec.major_step is not None:
@@ -337,6 +350,17 @@ def too_many_ticks(
     return None
 
 
+def _follow_typed_ticks(spec: AxisSpec) -> bool:
+    """Whether Matplotlib places minor ticks by the typed major ones."""
+    return (
+        spec.minor_ticks
+        and spec.minor_divisions is None
+        and spec.scale == "linear"
+        and spec.ticks is not None
+        and len(spec.ticks) >= 2
+    )
+
+
 def _multiples(low: float, high: float, step: float) -> float:
     """How many whole multiples of `step` lie within low..high."""
     if not (high - low) / step < 1e15:  # floor and ceil fail on inf
@@ -353,7 +377,8 @@ def ticks_that_fit(spec: AxisSpec, interval: tuple[float, float]) -> AxisSpec:
     """`spec` without the tick step or divisions that would give too many
     ticks within `interval`; Matplotlib then places those ticks itself."""
     while (problem := too_many_ticks(spec, interval)) is not None:
-        spec = spec.model_copy(update={problem[0]: None})
+        off = False if problem[0] == "minor_ticks" else None
+        spec = spec.model_copy(update={problem[0]: off})
     return spec
 
 

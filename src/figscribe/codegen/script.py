@@ -80,6 +80,7 @@ from figscribe.model.timeaxes import (
     date_axis,
     not_on_dates,
     peaks_on_dates,
+    showable,
     time_columns_of,
 )
 from figscribe.process import (
@@ -232,6 +233,7 @@ def generate(
     as filtering out non-finite values before a fit.
     """
     figure = figure or project.figures[0]
+    figure = showable(figure, time_columns_of(project))
     target = Path(script_dir) if script_dir is not None else Path(base_dir)
     saved = output or f"{_slug(figure.name) or 'figure'}.pdf"
 

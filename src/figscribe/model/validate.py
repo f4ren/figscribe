@@ -47,9 +47,11 @@ from figscribe.model.timeaxes import (
     IsTime,
     as_dates,
     date_axis,
+    is_day,
     not_on_dates,
     peaks_on_dates,
     time_columns_of,
+    unshowable,
 )
 from figscribe.times import date_text
 
@@ -118,6 +120,7 @@ def validate_references(
             _check_axis_ticks(figure, ai, apath, issues)
             _check_minor_grid(axes, apath, issues)
             _check_date_axes(figure, ai, apath, is_time, issues)
+            _check_unshowable(figure, ai, apath, is_time, issues)
             _check_ranges(figure, ai, apath, data, is_time, issues)
 
             artists_by_id = {a.id: a for a in axes.artists}
@@ -167,6 +170,14 @@ def validate_references(
                 if dates_why is None and peaks_on_dates(figure, ai, artist, is_time):
                     why = f"there are no peaks over dates; {SINCE_START}"
                     issues.append(ReferenceIssue(tpath, artist.id, why))
+                if drawn is not None and isinstance(artist, FitCurve | ResidualPlot):
+                    # Fits and residuals of what cannot be computed.
+                    from figscribe.process import not_computable
+
+                    why = not_computable(figure, drawn).get(artist.id)
+                    if why is not None:
+                        why = f"is not drawn: {why}"
+                        issues.append(ReferenceIssue(tpath, artist.id, why))
                 if drawn is not None and isinstance(artist, FITTABLE):
                     # Imported here: the data package imports the model.
                     from figscribe.process import cannot_compute
@@ -862,6 +873,26 @@ def _check_date_axes(
                 )
 
 
+def _check_unshowable(
+    figure: Figure,
+    index: int,
+    path: str,
+    is_time: IsTime,
+    issues: list[ReferenceIssue],
+) -> None:
+    for obj, field, what in unshowable(figure, index, is_time):
+        if field is None:
+            why = (
+                "is not drawn: its place is no date, perhaps typed for numbers; "
+                "set it again"
+            )
+        else:
+            kind = "no date" if date_axis(figure, index, field[0], is_time) else None
+            kind = kind or "at or below zero, which a log scale does not show"
+            why = f"{what} {'is' if field[1] == 'limits' else 'are'} {kind}"
+        issues.append(ReferenceIssue(path, obj.id, why))
+
+
 def _check_ranges(
     figure: Figure,
     index: int,
@@ -878,6 +909,10 @@ def _check_ranges(
         if spec is None or spec.limits is None:
             continue
         low, high = sorted(spec.limits)
+        if date_axis(figure, index, field, is_time) and not (
+            is_day(low) and is_day(high)
+        ):
+            continue  # told as no date
         if (
             spec.scale == "log"
             and low <= 0

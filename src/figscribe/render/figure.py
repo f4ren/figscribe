@@ -57,6 +57,7 @@ from figscribe.model.timeaxes import (
     date_axis,
     not_on_dates,
     peaks_on_dates,
+    showable,
 )
 from figscribe.model.validate import FIT_TARGETS, FITTABLE, unequal_columns
 from figscribe.process import not_computable, outside_breaks, peak_text, peaks_of
@@ -120,7 +121,11 @@ def render(figure: Figure, data: DataProvider, view: View | None = None) -> MplF
     a Matplotlib artist back to the model object. `view` shows some axes, by
     gid, at other ranges than the model's, as the preview does while zoomed.
     """
-    figure = _dates_as_written(figure, data)
+
+    def times(ref: ColumnRef) -> bool:
+        return np.asarray(data(ref)).dtype.kind == "M"
+
+    figure = _dates_as_written(showable(figure, times), data)
     cuts = {
         (axes.id, name): line_breaks(figure, i, name)
         for i, axes in enumerate(figure.axes)
@@ -490,7 +495,11 @@ def tick_ranges(
         for axes in figure.axes
         for field in ("x", "y", "y_right")
         if (spec := getattr(axes, field)) is not None
-        and (spec.major_step is not None or spec.minor_divisions is not None)
+        and (
+            spec.major_step is not None
+            or spec.minor_divisions is not None
+            or (spec.minor_ticks and len(spec.ticks or []) >= 2)
+        )
     }
     ranges = {key: s.limits for key, s in specs.items() if s.limits is not None}
     if len(ranges) == len(specs) or data is None:

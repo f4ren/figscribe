@@ -27,6 +27,13 @@ the GUI as a whole and need no upkeep when something is added:
   with more: `FIGSCRIBE_STRESS_EXAMPLES=2000 python -m pytest
   tests/commands/test_undo_stress.py`. A failure comes with the shortest
   sequence that shows it; turn that into an ordinary test before fixing it.
+- **`tests/codegen/test_random_projects.py`** (B7) builds projects over all
+  the features at random (`tests/random_projects.py`) and checks that the list
+  of problems is made, that the script draws what the preview does and that
+  every plot left out is listed. A few fixed cases run each time; before a
+  release run more: `FIGSCRIBE_RANDOM_PROJECTS=1500 python -m pytest -n auto
+  tests/codegen/test_random_projects.py`. Add a new feature to the generator,
+  or it is not tried with the others.
 - **`tests/gui/test_every_action.py`** triggers every menu action of the main
   window and every entry of the outline's context menus. Dialogs are answered
   in the test; no action may end in an error that figscribe calls a bug.

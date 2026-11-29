@@ -27,6 +27,9 @@ release open in every later one.
 - The problem list names a typed axis range that shows none of the data, as one
   left from another version of a file, or one reaching zero or below on a log
   axis; a new version that turns numbers into dates or back says so.
+- Fixed (in 0.3.0 too): typed ticks much closer together than the axis range
+  made Matplotlib place up to millions of minor ticks, and the window stopped
+  responding; they are left out and listed now.
 - Fixed (in 0.3.0 too): the Python script of a reversed log axis whose typed
   range reaches zero or below drew another range than the preview.
 - Fixed (in 0.3.0 too): with minor ticks off on one of two panels that share an

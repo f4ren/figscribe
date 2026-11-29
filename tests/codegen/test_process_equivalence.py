@@ -288,3 +288,16 @@ def test_a_range_below_zero_on_a_log_axis(tmp_path, limits, inverted) -> None:
     _assert_same(project, tmp_path)
     problems = [i.message for i in validate_references(project, data)]
     assert any("typed x range reaches zero or below" in p for p in problems)
+
+
+@pytest.mark.parametrize("field", ["x", "y"])
+def test_ticks_typed_far_closer_than_the_range(tmp_path: Path, field: str) -> None:
+    """Matplotlib's minor ticks follow the first two typed ticks: millions of
+    them across a wide range would stop the window."""
+    project, data, _ = made(tmp_path)
+    spec = AxisSpec(ticks=[1.0, 1.00001], limits=(0.0, 19.0))
+    setattr(project.figures[0].axes[0], field, spec)
+    problems = [i.message for i in validate_references(project, data)]
+    assert any("minor ticks" in p for p in problems)
+    script = _assert_same(project, tmp_path)
+    assert f"{field}axis.minorticks_on()" not in script
