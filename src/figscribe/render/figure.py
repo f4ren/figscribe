@@ -275,6 +275,11 @@ def _render(
                     sharey=axs[partners[1]] if partners[1] is not None else None,
                 )
             ax.set_gid(axes.id)
+            axs[i] = ax
+        # All panels exist before the first is drawn, as in the script: adding
+        # one that shares an axis works out the range of what is there.
+        for i in creation_order(figure):
+            axes, ax = figure.axes[i], axs[i]
             drawn = _draw_axes(
                 axes,
                 ax,
@@ -298,7 +303,6 @@ def _render(
                 shared[part.get_gid(), name] = sharing_specs(figure, i, field)
                 typed[part.get_gid(), name] = typed_ticks(figure, i, field)
             ticked += drawn
-            axs[i] = ax
 
         # The ranges still to be worked out when drawing starts, as in the
         # script: reading one here already does it. (Private, as the request

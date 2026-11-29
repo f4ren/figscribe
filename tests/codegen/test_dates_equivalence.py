@@ -45,7 +45,7 @@ from figscribe.units import set_conversion
 from tests.codegen.test_equivalence import _assert_same
 from tests.hdf5files import write_h5
 from tests.sheetfiles import write_ods, write_xlsx
-from tests.timedata import log_file
+from tests.timedata import log_file, project_of
 
 HOUR = Conversion(factor=1 / 3600, from_start=True, unit="h")
 
@@ -509,3 +509,20 @@ def test_residuals_of_a_fit_that_cannot_be_computed_are_listed(tmp_path) -> None
     listed = [i.object_id for i in validate_references(project, data)]
     residual = project.figures[0].axes[1].artists[0]
     assert {plot.id, fit.id, residual.id} <= set(listed)
+
+
+def test_rounded_limits_of_shared_date_axes(tmp_path) -> None:
+    """Under classic, the script works the shared range out once more where it
+    declares the lower panel's axis to hold dates."""
+    project, _ = project_of(
+        tmp_path,
+        lambda ref: ScatterPlot(x=ref("time"), y=ref("T")),
+        path=log_file(tmp_path, step=1, count=41),
+    )
+    figure = project.figures[0]
+    figure.stylesheet = "classic"
+    data = figure.axes[0].artists[0]
+    figure.axes.append(Axes(row=1, artists=[ScatterPlot(x=data.x, y=data.y)]))
+    figure.axes.append(Axes(row=2))
+    figure.layout = GridLayout(rows=3, share_x="col")
+    _assert_same(project, tmp_path)
