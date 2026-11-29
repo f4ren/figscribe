@@ -43,7 +43,8 @@ release open in every later one.
 - Fixed (in 0.3.0 too): with the style `classic`, a panel without data got
   another range in the preview than in the Python script.
 - Fixed (in 0.3.0 too): with the style `classic` the Python script saved the
-  figure at 100 dpi instead of the figure's.
+  figure at 100 dpi instead of the figure's, and with a style file of your own
+  at the resolution that file sets.
 - Fixed (in 0.3.0 too): giving a shaded range the same two ends was refused but
   kept all the same.
 - Fixed (in 0.3.0 too): the assistant could write a fit's result itself, which

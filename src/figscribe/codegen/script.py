@@ -731,13 +731,16 @@ class _Writer:
 
     def _save(self, output: str) -> None:
         saved = f"HERE / {_str(output)}"
-        style = matplotlib.style.library.get(self.figure.stylesheet, {})
-        if style.get("savefig.dpi", "figure") == "figure":
-            self.emit(f"fig.savefig({saved})")
-            return
-        # Such as "classic", which would save at a dpi of its own.
-        dpi = _num(self.figure.dpi)
-        self.emit(f"fig.savefig({saved}, dpi={dpi})  # not the style's dpi")
+        sheet = self.figure.stylesheet
+        if sheet is not None and sheet.lower().endswith(".mplstyle"):
+            note = "whatever the style file says"  # which may change later
+        else:
+            style = matplotlib.style.library.get(sheet, {})
+            if style.get("savefig.dpi", "figure") == "figure":
+                self.emit(f"fig.savefig({saved})")
+                return
+            note = "not the style's dpi"  # such as "classic", which has one
+        self.emit(f"fig.savefig({saved}, dpi={_num(self.figure.dpi)})  # {note}")
 
     # --- parts ------------------------------------------------------------------
 

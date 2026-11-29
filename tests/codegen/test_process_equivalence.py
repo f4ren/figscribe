@@ -423,3 +423,11 @@ def test_a_panel_with_only_a_reference_line(
         ]
         figure.layout = GridLayout(rows=2, share_x="col")
     _assert_same(project, tmp_path)
+
+
+def test_a_style_file_with_a_dpi_of_its_own(tmp_path) -> None:
+    project, _, _ = made(tmp_path)
+    style = tmp_path / "own.mplstyle"
+    style.write_text("savefig.dpi: 50\n", encoding="utf-8")
+    project.figures[0].stylesheet = str(style)
+    _assert_same(project, tmp_path)
