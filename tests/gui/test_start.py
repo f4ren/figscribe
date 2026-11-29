@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 from PySide6.QtCore import QRectF, QSettings
+from PySide6.QtWidgets import QLabel
 
 from figscribe.commands import SetField
 from figscribe.examples import bundled_example
@@ -105,6 +106,13 @@ def test_the_example_is_copied_and_opened(window: MainWindow) -> None:
     window.show_start()
     window.start.example_tiles["gaussian-scan"].click()
     assert window.document.figure.name == "Mine"
+
+
+def test_try_an_example_says_how_many_there_are(window: MainWindow) -> None:
+    from figscribe.examples import gallery
+
+    said = [w.text() for w in window.start.try_examples.findChildren(QLabel)]
+    assert f"{len(gallery())} figures to open and change" in said
 
 
 def test_every_example_has_a_tile_that_opens_a_copy(window: MainWindow) -> None:
