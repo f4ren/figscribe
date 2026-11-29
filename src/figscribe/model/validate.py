@@ -118,6 +118,7 @@ def validate_references(
             _check_axis_ticks(figure, ai, apath, issues)
             _check_minor_grid(axes, apath, issues)
             _check_date_axes(figure, ai, apath, is_time, issues)
+            _check_ranges(figure, ai, apath, data, is_time, issues)
 
             artists_by_id = {a.id: a for a in axes.artists}
             for field, why in style_problems(axes):
@@ -859,6 +860,84 @@ def _check_date_axes(
                         f"{path}.{field}.{setting}", axes.id, f"{shows} {why}"
                     )
                 )
+
+
+def _check_ranges(
+    figure: Figure,
+    index: int,
+    path: str,
+    data,
+    is_time: IsTime,
+    issues: list[ReferenceIssue],
+) -> None:
+    """A typed range with all the data on one side of it, such as one left from
+    another version of the file, shows none of them."""
+    axes = figure.axes[index]
+    for field, name in (("x", "x"), ("y", "y"), ("y_right", "right y")):
+        spec = getattr(axes, field)
+        if spec is None or spec.limits is None:
+            continue
+        low, high = sorted(spec.limits)
+        if (
+            spec.scale == "log"
+            and low <= 0
+            and not date_axis(figure, index, field, is_time)
+        ):
+            why = (
+                f"the typed {name} range reaches zero or below, which a log scale "
+                "does not show"
+            )
+            issues.append(ReferenceIssue(f"{path}.{field}.limits", axes.id, why))
+            continue
+        if data is None:
+            continue
+        values = _plotted(figure, index, field, data, is_time)
+        if not values or not (max(values)[1] < low or min(values)[0] > high):
+            continue
+        dates = date_axis(figure, index, field, is_time)
+        ends = (date_text(end) if dates else f"{end:g}" for end in (low, high))
+        why = f"the typed {name} range {' to '.join(ends)} shows none of the data"
+        issues.append(ReferenceIssue(f"{path}.{field}.limits", axes.id, why))
+
+
+def _plotted(
+    figure: Figure, index: int, field: str, data, is_time: IsTime
+) -> list[tuple[float, float]]:
+    """(lowest, highest) of what each plot of data draws against the axis, its
+    panel's or one sharing it."""
+    # Imported here: the data package imports the model.
+    import numpy as np
+
+    from figscribe.convert import convert, plot_data, within
+
+    name = "x" if field == "x" else "y"
+    found = []
+    for i in sharing_group(figure, index, field):
+        axes = figure.axes[i]
+        for artist in axes.artists:
+            right = artist.axis == "right" and axes.y_right is not None
+            if name == "y" and right != (field == "y_right"):
+                continue
+            if not artist.visible or not_on_dates(figure, i, artist, is_time):
+                continue
+            try:
+                if isinstance(artist, Histogram) and name == "x":
+                    values = convert(data(artist.values), artist.x_conversion)
+                    values = values[within(values, artist.x_range)]
+                elif isinstance(artist, FIT_TARGETS):
+                    shown = plot_data(artist, data)
+                    values = getattr(shown, name)[shown.used]
+                else:
+                    continue
+            except (ValueError, KeyError, IndexError):
+                continue  # what cannot be read or computed is told elsewhere
+            values = np.asarray(values, dtype=float)
+            values = values[np.isfinite(values)]
+            if values.size:
+                found.append((float(values.min()), float(values.max())))
+    if not found:
+        return []
+    return [(min(a for a, _ in found), max(b for _, b in found))]
 
 
 def _check_unique_ids(project: Project, issues: list[ReferenceIssue]) -> None:

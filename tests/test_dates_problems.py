@@ -12,6 +12,8 @@ from matplotlib.dates import date2num
 from figscribe.commands import find, same_range
 from figscribe.fit import FitError, add_fit, refit
 from figscribe.io import load_data
+from figscribe.io.csvfile import csv_source
+from figscribe.io.refresh import describe_change, reread
 from figscribe.model import (
     Annotation,
     ArrayRef,
@@ -197,3 +199,45 @@ def test_an_area_over_dates_is_not_computed(tmp_path: Path) -> None:
     assert any("area over dates" in p for p in _problems(project, tmp_path))
     project, _ = project_of(tmp_path, line(normalize="max"))
     assert _problems(project, tmp_path) == []
+
+
+@pytest.mark.parametrize(
+    ("field", "limits", "told"),
+    [
+        ("x", (1.0, 2.0), "x range 1970-01-02 to 1970-01-03"),
+        ("y", (100.0, 200.0), "y range 100 to 200"),
+        ("y", (200.0, 100.0), "y range 100 to 200"),  # reversed
+    ],
+)
+def test_a_typed_range_without_data_is_listed(tmp_path, field, limits, told) -> None:
+    project, _ = project_of(tmp_path, line(), **{field: AxisSpec(limits=limits)})
+    problems = _problems(project, tmp_path)
+    assert any(told in p and "none of the data" in p for p in problems), problems
+
+
+def test_a_range_with_some_data_is_fine(tmp_path: Path) -> None:
+    ends = (_day("2026-11-01T22:00"), _day("2026-11-01T22:10"))
+    project, _ = project_of(
+        tmp_path, line(), x=AxisSpec(limits=ends), y=AxisSpec(limits=(0.0, 20.05))
+    )
+    assert _problems(project, tmp_path) == []
+
+
+def test_a_range_on_a_shared_axis_counts_every_panel(tmp_path: Path) -> None:
+    project, ref = project_of(tmp_path, line())
+    figure = project.figures[0]
+    figure.layout = GridLayout(rows=2, share_x="col")
+    figure.axes.append(Axes(row=1, artists=[LinePlot(x=ref("time"), y=ref("p"))]))
+    figure.axes[0].artists.clear()
+    figure.axes[0].x = AxisSpec(limits=(1.0, 2.0))
+    assert any("none of the data" in p for p in _problems(project, tmp_path))
+
+
+def test_a_new_version_that_turns_numbers_into_dates_is_told(tmp_path) -> None:
+    path = tmp_path / "log.csv"
+    path.write_text("time,T\n1,20\n2,21\n")
+    old = csv_source(path, tmp_path)
+    path.write_text("time,T\n2026-11-01,20\n2026-11-02,21\n")
+    new = reread(old, tmp_path)
+    assert "time is now dates" in describe_change(old, new)
+    assert "time is no longer dates" in describe_change(new, old)

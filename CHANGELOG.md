@@ -24,6 +24,13 @@ release open in every later one.
   the other tools need. A time zone is read as written, not converted. The
   Python script reads and plots the same dates (decision 0082).
 - Fixed: a NumPy file of `datetime64` was read as large integers.
+- The problem list names a typed axis range that shows none of the data, as one
+  left from another version of a file, or one reaching zero or below on a log
+  axis; a new version that turns numbers into dates or back says so.
+- Fixed (in 0.3.0 too): the Python script of a reversed log axis whose typed
+  range reaches zero or below drew another range than the preview.
+- Fixed (in 0.3.0 too): with minor ticks off on one of two panels that share an
+  axis, the Python script could draw them all the same.
 - Fixed (in 0.3.0 too): with the style `classic`, a panel without data got
   another range in the preview than in the Python script.
 - Fixed (in 0.3.0 too): with the style `classic` the Python script saved the

@@ -8,23 +8,29 @@ import pytest
 
 from figscribe.fit import add_fit, refit
 from figscribe.io import load_data
+from figscribe.io.csvfile import csv_source
 from figscribe.model import (
     Axes,
     AxisSpec,
     Baseline,
+    ColumnRef,
     Conversion,
     ErrorBand,
+    Figure,
     FitCurve,
     GridLayout,
     LinePlot,
     Peaks,
     PredefinedFit,
+    Project,
     Reduction,
     ReferenceLine,
     Smoothing,
+    validate_references,
 )
 from tests.codegen.test_equivalence import _assert_same
 from tests.test_process import made
+from tests.timedata import log_file
 
 CASES = {
     "savgol": {"smoothing": Smoothing(window=7, order=2)},
@@ -252,3 +258,33 @@ def test_room_for_labels_keeps_the_rounded_limits(tmp_path: Path, line: bool) ->
         at = ReferenceLine(orientation="vertical", at=9.0)
         figure.axes[0].artists.append(at)
     _assert_same(project, tmp_path)
+
+
+@pytest.mark.parametrize("off", [0, 1], ids=["the first", "the second"])
+@pytest.mark.parametrize("dates", [False, True], ids=["numbers", "dates"])
+def test_minor_ticks_off_on_one_of_two_shared_panels(tmp_path, off, dates) -> None:
+    if dates:
+        source = csv_source(log_file(tmp_path), tmp_path)
+        x = ColumnRef(source=source.id, column="time")
+        y = ColumnRef(source=source.id, column="T")
+        project = Project(sources=[source], figures=[Figure()])
+    else:
+        project, _, plot = made(tmp_path)
+        x, y = plot.x, plot.y
+    panels = [Axes(row=i, artists=[LinePlot(x=x, y=y)]) for i in range(2)]
+    panels[off].x = AxisSpec(minor_ticks=False)
+    figure = project.figures[0]
+    figure.axes = panels
+    figure.layout = GridLayout(rows=2, share_x="col")
+    _assert_same(project, tmp_path)
+
+
+@pytest.mark.parametrize("limits", [(-1.0, 15.0), (15.0, -1.0), (0.0, 15.0)])
+@pytest.mark.parametrize("inverted", [False, True])
+def test_a_range_below_zero_on_a_log_axis(tmp_path, limits, inverted) -> None:
+    project, data, _ = made(tmp_path)
+    spec = AxisSpec(scale="log", limits=limits, inverted=inverted)
+    project.figures[0].axes[0].x = spec
+    _assert_same(project, tmp_path)
+    problems = [i.message for i in validate_references(project, data)]
+    assert any("typed x range reaches zero or below" in p for p in problems)

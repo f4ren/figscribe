@@ -2378,9 +2378,14 @@ class _Writer:
             self.emit(f"{ax}.set_{name}scale({_str(spec.scale)})")
         if spec.limits is not None:
             low, high = spec.limits
-            if spec.inverted and low < high:  # as a person writes a reversed axis
-                low, high = high, low
+            # A log scale takes only the end above zero of a range, so a reversed
+            # axis is not written as a swapped range then.
+            bad = spec.scale == "log" and min(low, high) <= 0
+            if spec.inverted and low < high and not bad:
+                low, high = high, low  # as a person writes a reversed axis
             self.emit(f"{ax}.set_{name}lim({_num(low)}, {_num(high)})")
+            if spec.inverted and bad:
+                self.emit(f"{ax}.{name}axis.set_inverted(True)")
         elif spec.inverted:
             self.emit(f"{ax}.{name}axis.set_inverted(True)")
         if spec.ticks is not None and broken is None:
@@ -2474,7 +2479,12 @@ class _Writer:
                 self.emit(f"{axis}.set_minor_locator(MultipleLocator({_num(value)}))")
             elif how == "on":
                 self.emit(f"{axis}.minorticks_on()")
-            elif self.figure.stylesheet is not None or spec.scale != "linear":
+            elif (
+                self.figure.stylesheet is not None
+                or spec.scale != "linear"
+                # A panel that shares the axis may have turned them on.
+                or any(minor_ticks(other)[0] != "off" for other in shared)
+            ):
                 self.emit(f"{axis}.minorticks_off()")  # a log axis has some
         if scaling(spec) is not None:
             self._tick_numbers(ax, name, spec)
