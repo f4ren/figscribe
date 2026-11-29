@@ -64,22 +64,29 @@ from figscribe.io import load_data  # noqa: E402
 from figscribe.io.errors import DataError  # noqa: E402
 from figscribe.model import (  # noqa: E402
     Annotation,
+    Baseline,
     ColumnRef,
     Conversion,
     ErrorbarPlot,
     FitCurve,
     Histogram,
     LinePlot,
+    Peaks,
     PredefinedFit,
     Project,
     ReferenceLine,
     ScatterPlot,
     ShadedSpan,
+    Smoothing,
     dumps,
     loads,
 )
 from figscribe.model.validate import FITTABLE, outside_the_grid  # noqa: E402
-from figscribe.units import set_conversion, set_range  # noqa: E402
+from figscribe.units import (  # noqa: E402
+    set_conversion,
+    set_processing,
+    set_range,
+)
 
 REFUSED = (CommandError, FitError, DataError)
 """What means "that cannot be done", as against a bug (`tools/operations.py`)."""
@@ -411,6 +418,37 @@ class ProjectMachine(RuleBasedStateMachine):
         plot = below(self.plots(), which)
         ends = None if none else (low, high)
         self.attempt(lambda: set_range(self.project, plot.id, ends, self.data()))
+
+    @rule(
+        which=st.integers(0, 1000),
+        name=st.sampled_from(["baseline", "smoothing", "normalize"]),
+        shape=st.sampled_from(["constant", "linear", "polynomial"]),
+        ranges=st.sampled_from([[], [(0.0, 1.0)], [(0.0, 0.5), (3.0, 4.0)]]),
+        window=st.sampled_from([3, 5, 21, 99]),
+        normalize=st.sampled_from(["max", "area"]),
+        off=st.booleans(),
+    )
+    def process_a_plot(
+        self, which, name, shape, ranges, window, normalize, off
+    ) -> None:
+        plot = below(self.plots(), which)
+        value = {
+            "baseline": Baseline(shape=shape, ranges=ranges),
+            "smoothing": Smoothing(window=window, order=min(3, window - 1)),
+            "normalize": normalize,
+        }[name]
+        self.attempt(
+            lambda: set_processing(
+                self.project, plot.id, name, None if off else value, self.data()
+            )
+        )
+
+    @rule(which=st.integers(0, 1000), prominence=st.sampled_from([None, 0.1, 5.0]))
+    def mark_peaks(self, which, prominence) -> None:
+        plot = below(self.plots(), which)
+        self.attempt(
+            lambda: SetField(plot.id, ("peaks",), Peaks(prominence=prominence))
+        )
 
     # --- the rules: undo, redo, save ---------------------------------------------
 
