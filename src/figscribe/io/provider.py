@@ -116,8 +116,8 @@ def _as_recorded(source: DataSource, values: np.ndarray) -> np.ndarray:
     before figscribe read times, would give a figure the script cannot."""
     if (values.dtype.kind == "M") != bool(source.time_columns):
         raise DataError(
-            f"{source.path} holds dates and times that the project does not record; "
-            "import it again"
+            f"{source.path} holds dates and times that the project does not record: "
+            "right-click the data file, “Use another file…”, and choose the same file"
         )
     return values
 
