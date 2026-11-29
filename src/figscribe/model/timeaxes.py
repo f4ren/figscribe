@@ -205,7 +205,18 @@ def unshowable(figure: Figure, index: int, is_time: IsTime) -> list[tuple]:
                 found.append((axes, (field, "limits"), f"the typed {name} range"))
             if spec.ticks is not None and not all(map(is_day, spec.ticks)):
                 found.append((axes, (field, "ticks"), f"some typed {name} ticks"))
-        elif spec.scale == "log" and spec.ticks is not None:
+            continue
+        group = sharing_group(figure, index, field)
+        if (
+            len(group) > 1
+            and spec.limits is not None
+            and min(spec.limits) <= 0
+            and any(getattr(figure.axes[i], field).scale == "log" for i in group)
+        ):
+            # Which end Matplotlib then keeps depends on the order in which the
+            # panels set their scale and range.
+            found.append((axes, (field, "limits"), f"the typed {name} range"))
+        if spec.scale == "log" and spec.ticks is not None:
             if min(spec.ticks, default=1.0) <= 0:
                 found.append((axes, (field, "ticks"), f"some typed {name} ticks"))
     for artist in axes.artists:

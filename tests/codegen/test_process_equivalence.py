@@ -360,3 +360,18 @@ def test_curves_where_a_partner_makes_the_axis_log(tmp_path, log, what) -> None:
         add_fit(project, fit).apply(project)
         refit(project, fit.id, load_data(project, tmp_path)).apply(project)
     _assert_same(project, tmp_path)
+
+
+@pytest.mark.parametrize("log", [0, 1], ids=["the first is log", "the second"])
+@pytest.mark.parametrize("inverted", [False, True])
+def test_a_bad_range_for_a_log_axis_of_a_partner(tmp_path, log, inverted) -> None:
+    project, data, plot = made(tmp_path)
+    panels = [Axes(row=i, artists=[LinePlot(x=plot.x, y=plot.y)]) for i in range(2)]
+    panels[log].x = AxisSpec(scale="log")
+    panels[1 - log].x = AxisSpec(limits=(-5.0, 15.0), inverted=inverted)
+    figure = project.figures[0]
+    figure.axes = panels
+    figure.layout = GridLayout(rows=2, share_x="col")
+    _assert_same(project, tmp_path)
+    problems = [i.message for i in validate_references(project, data)]
+    assert any("typed x range reaches zero or below" in p for p in problems)

@@ -881,6 +881,9 @@ def _check_unshowable(
     issues: list[ReferenceIssue],
 ) -> None:
     for obj, field, what in unshowable(figure, index, is_time):
+        if field is not None and field[1] == "limits":
+            if not date_axis(figure, index, field[0], is_time):
+                continue  # told with the other ranges
         if field is None:
             why = (
                 "is not drawn: its place is no date, perhaps typed for numbers; "
@@ -909,15 +912,15 @@ def _check_ranges(
         if spec is None or spec.limits is None:
             continue
         low, high = sorted(spec.limits)
+        log = any(
+            getattr(figure.axes[i], field).scale == "log"
+            for i in sharing_group(figure, index, field)
+        )
         if date_axis(figure, index, field, is_time) and not (
             is_day(low) and is_day(high)
         ):
             continue  # told as no date
-        if (
-            spec.scale == "log"
-            and low <= 0
-            and not date_axis(figure, index, field, is_time)
-        ):
+        if log and low <= 0 and not date_axis(figure, index, field, is_time):
             why = (
                 f"the typed {name} range reaches zero or below, which a log scale "
                 "does not show"
