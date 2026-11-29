@@ -393,3 +393,90 @@ def test_the_libraries_h5py_brings_and_does_not_name(
 
     for words in named:
         assert text.count(words) == 1
+
+
+# --- libraries of the Linux build machine --------------------------------------
+
+
+def test_the_libraries_of_the_build_machine_are_told_apart(tmp_path: Path) -> None:
+    python = tmp_path / "python"
+    binaries = [
+        ("libpython.so", str(python / "lib" / "libpython.so"), "BINARY"),
+        ("libglib-2.0.so.0", str(tmp_path / "lib" / "libglib-2.0.so.0"), "BINARY"),
+        ("libalias.so", "libglib-2.0.so.0", "SYMLINK"),
+    ]
+
+    assert notices.from_the_system(binaries, [python]) == [
+        tmp_path / "lib" / "libglib-2.0.so.0"
+    ]
+
+
+def _package(name: str, copyright_text: str):
+    return notices.SystemPackage(name, "2.0-1", f"{name}-src", copyright_text)
+
+
+def test_system_libraries_are_named_with_source_license_and_texts(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "LGPL-2.1").write_text("GNU LESSER GENERAL PUBLIC LICENSE 2.1")
+    packages = {
+        "libglib-2.0.so.0": _package(
+            "libglib2.0-0",
+            "Copyright GLib authors.\nSee /usr/share/common-licenses/LGPL-2.1.\n",
+        ),
+        "libgobject-2.0.so.0": _package("libglib2.0-0", "Copyright GLib authors."),
+        "libthai.so.0": _package(
+            "libthai0",
+            "Copyright Thai authors; /usr/share/common-licenses/LGPL-2.1",
+        ),
+    }
+
+    text = notices.system_notices(
+        [Path(name) for name in packages],
+        find=lambda path: packages[path.name],
+        common=tmp_path,
+    )
+
+    assert "libglib2.0-0 2.0-1 (LGPL-2.1-or-later)" in text
+    assert "libglib-2.0.so.0, libgobject-2.0.so.0" in text
+    assert "https://launchpad.net/ubuntu/+source/libglib2.0-0-src/2.0-1" in text
+    assert "Copyright GLib authors." in text and "Copyright Thai authors" in text
+    assert text.count("GNU LESSER GENERAL PUBLIC LICENSE 2.1") == 1
+
+
+def test_an_undecided_system_library_stops_the_build(tmp_path: Path) -> None:
+    with pytest.raises(SystemExit, match="libsurprise1"):
+        notices.system_notices(
+            [Path("libsurprise.so.1")],
+            find=lambda path: _package("libsurprise1", "text"),
+            common=tmp_path,
+        )
+
+
+def test_a_license_text_that_is_not_there_stops_the_build(tmp_path: Path) -> None:
+    with pytest.raises(SystemExit, match="LGPL-2.1"):
+        notices.system_notices(
+            [Path("libthai.so.0")],
+            find=lambda path: _package(
+                "libthai0", "/usr/share/common-licenses/LGPL-2.1"
+            ),
+            common=tmp_path,
+        )
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["libreadline.so.8", "libhistory.so.8", "readline.cpython-313-linux-gnu.so"],
+)
+def test_gnu_readline_is_not_in_the_installers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    """It is under the GPL, which figscribe is not."""
+    monkeypatch.syspath_prepend(str(PACKAGING))
+    smoke = importlib.import_module("smoke")
+    monkeypatch.setattr(smoke, "FROZEN", tmp_path)
+    assert smoke.unwanted_library() is None
+    (tmp_path / name).write_bytes(b"")
+
+    assert name in smoke.unwanted_library()
+    assert "libreadline8" not in notices.SYSTEM_PACKAGES

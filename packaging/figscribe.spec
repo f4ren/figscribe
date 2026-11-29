@@ -18,12 +18,14 @@ analysis = Analysis(  # noqa: F821
     # everything in it come with them, in `licenses`.
     datas=collect_data_files("figscribe")
     + [(os.environ["FIGSCRIBE_LICENSES"], "licenses")],
-    excludes=["tkinter", "pytest"],
+    # GNU readline, which Python's module of that name loads on Linux, is under
+    # the GPL; no part of figscribe reads lines from a terminal.
+    excludes=["tkinter", "pytest", "readline"],
 )
 # Copyleft libraries that PyInstaller finds on the build machine, for Pillow to
 # load at run time (its text layout, which figscribe does not use: Matplotlib
 # sets the text). Left out; smoke.py checks that neither is in the program.
-LEFT_OUT = ("libfribidi", "fribidi", "libimagequant")
+LEFT_OUT = ("libfribidi", "fribidi", "libimagequant", "libreadline", "libhistory")
 analysis.binaries = [
     entry
     for entry in analysis.binaries
@@ -31,31 +33,13 @@ analysis.binaries = [
 ]
 
 if sys.platform.startswith("linux"):
-    # To be decided: what comes from the build machine, which no wheel's license
-    # files cover (roadmap R9). Listed with its package and license.
-    import subprocess
+    # The notices name what comes from the build machine too (decision 0084).
+    sys.path.insert(0, str(root / "packaging"))
+    import notices
 
-    python = [Path(p).resolve() for p in (sys.prefix, sys.base_prefix)]
-    for name, source, kind in sorted(analysis.binaries):
-        if kind == "SYMLINK" or any(
-            Path(source).resolve().is_relative_to(p) for p in python
-        ):
-            continue
-        found = ""
-        for path in (str(Path(source).resolve()), source):
-            for candidate in (path, path.removeprefix("/usr")):
-                said = subprocess.run(
-                    ["dpkg", "-S", candidate], capture_output=True, text=True
-                )
-                if not said.returncode:
-                    found = found or said.stdout.split(":")[0]
-        licenses = set()
-        copyright = Path("/usr/share/doc") / found / "copyright"
-        if found and copyright.is_file():
-            for line in copyright.read_text(errors="replace").splitlines():
-                if line.startswith("License:"):
-                    licenses.add(line.removeprefix("License:").strip())
-        print(f"SYSTEMLIB|{name}|{source}|{found}|{'; '.join(sorted(licenses))}")
+    notices.add_system_libraries(
+        Path(os.environ["FIGSCRIBE_LICENSES"]), analysis.binaries
+    )
 
 archive = PYZ(analysis.pure)  # noqa: F821
 

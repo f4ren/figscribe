@@ -16,6 +16,11 @@ Two things no wheel carries are added: Qt for Python (PySide6 and shiboken6 say
 LGPL in their metadata but ship no text) and the Python the program runs on.
 The texts of the LGPL and the GPL are in `packaging/licenses`.
 
+On Linux, PyInstaller also takes libraries from the machine it builds on, which
+no wheel's license covers. The spec has `add_system_libraries` name each with
+its Ubuntu package, where that package's source is, and the package's copyright
+file (decision 0084). The GNU readline library is under the GPL and is left out.
+
 Wheels with compiled Rust code carry the license of the Python package only,
 and a list of the Rust libraries (crates) compiled in, in their `sboms` folder.
 Each crate is listed with the license it is taken under, and the standard texts
@@ -28,8 +33,10 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
 from importlib import metadata
 from pathlib import Path
 
@@ -125,6 +132,123 @@ UNLISTED = {
         )
     },
 }
+
+# The Ubuntu packages whose libraries go into the AppImage, each with the license
+# figscribe takes its library under (a package's other files may be under
+# others). A library of a package not named here stops the build: see what it is
+# under before adding it, and leave a GPL one out in figscribe.spec.
+SYSTEM_PACKAGES = {
+    **dict.fromkeys(
+        [
+            "libatk-bridge2.0-0",
+            "libatk1.0-0",
+            "libatspi2.0-0",
+            "libblkid1",
+            "libdatrie1",
+            "libgcrypt20",
+            "libgdk-pixbuf-2.0-0",
+            "libglib2.0-0",
+            "libgpg-error0",
+            "libgraphite2-3",
+            "libgtk-3-0",
+            "libkeyutils1",
+            "libmount1",
+            "libpango-1.0-0",
+            "libpangocairo-1.0-0",
+            "libpangoft2-1.0-0",
+            "libsystemd0",
+            "libthai0",
+        ],
+        "LGPL-2.1-or-later",
+    ),
+    "libcairo-gobject2": "LGPL-2.1-only",  # or MPL-1.1
+    "libcairo2": "LGPL-2.1-only",  # or MPL-1.1
+    **dict.fromkeys(
+        [
+            "libbrotli1",
+            "libcom-err2",
+            "libepoxy0",
+            "libexpat1",
+            "libffi8",
+            "libfontconfig1",
+            "libgssapi-krb5-2",
+            "libharfbuzz0b",
+            "libk5crypto3",
+            "libkrb5-3",
+            "libkrb5support0",
+            "libncursesw6",
+            "libpixman-1-0",
+            "libtinfo6",
+            "libx11-6",
+            "libx11-xcb1",
+            "libxau6",
+            "libxcb-glx0",
+            "libxcb-randr0",
+            "libxcb-render0",
+            "libxcb-shm0",
+            "libxcb-sync1",
+            "libxcb-xfixes0",
+            "libxcomposite1",
+            "libxcursor1",
+            "libxdamage1",
+            "libxdmcp6",
+            "libxext6",
+            "libxfixes3",
+            "libxi6",
+            "libxinerama1",
+            "libxkbcommon0",
+            "libxrandr2",
+            "libxrender1",
+        ],
+        "MIT and similar",
+    ),
+    **dict.fromkeys(
+        [
+            "libbsd0",
+            "libcap2",
+            "liblz4-1",
+            "libmd0",
+            "libpcre2-8-0",
+            "libpcre3",
+            "libuuid1",
+            "libzstd1",
+        ],
+        "BSD",
+    ),
+    "libbz2-1.0": "bzip2 license",
+    "libdbus-1-3": "AFL-2.1",  # or GPL-2.0-or-later
+    "libfreetype6": "FreeType License",  # or GPL-2.0-or-later
+    "libgcc-s1": "GPL-3.0 with the GCC Runtime Library Exception",
+    "libjpeg-turbo8": "IJG and BSD",
+    "liblzma5": "public domain",
+    "libpng16-16": "libpng license",
+    "libselinux1": "public domain",
+    "libssl3": "Apache-2.0",
+    "libstdc++6": "GPL-3.0 with the GCC Runtime Library Exception",
+    "zlib1g": "Zlib",
+}
+
+SYSTEM_SOURCE = "https://launchpad.net/ubuntu/+source/{source}/{version}"
+COMMON_LICENSES = Path("/usr/share/common-licenses")
+
+SYSTEM_INTRO = """\
+Libraries of Ubuntu that are in the AppImage, each with the license figscribe
+takes it under, the files it provides and where its source is. The libraries are
+separate files in the AppImage and may be replaced with other builds: unpack it
+with `--appimage-extract`. The copyright file of each package follows, then the
+license texts those files refer to.
+"""
+
+
+@dataclass(frozen=True)
+class SystemPackage:
+    """A package of the build machine, with the text of its copyright file."""
+
+    name: str
+    version: str
+    source: str
+    copyright: str
+
 
 CRATES_INTRO = """\
 Some of the packages above contain compiled code from the Rust libraries
@@ -308,6 +432,97 @@ def other_parts(dists: dict[str, metadata.Distribution]) -> list[tuple[str, str]
                 line = f"{library.rstrip('.')} ({license_})\n    in {name}; {holder}"
                 found.append((line, license_))
     return found
+
+
+def from_the_system(
+    binaries: Iterable[tuple[str, str, str]], python: Iterable[str | Path]
+) -> list[Path]:
+    """The libraries among PyInstaller's `binaries` (name, path, kind) that are
+    in none of the folders `python`, where Python and the wheels are."""
+    own = [Path(folder).resolve() for folder in python]
+    return [
+        Path(source)
+        for _, source, kind in sorted(binaries)
+        if kind != "SYMLINK"
+        and not any(Path(source).resolve().is_relative_to(f) for f in own)
+    ]
+
+
+def _said(*command: str) -> str | None:
+    said = subprocess.run(command, capture_output=True, text=True)
+    return None if said.returncode else said.stdout
+
+
+def dpkg_package(path: Path) -> SystemPackage:
+    """The Ubuntu package that `path` comes from."""
+    for text in dict.fromkeys([str(path.resolve()), str(path)]):
+        # With /usr merged into /, dpkg may know either of the two names.
+        for candidate in (text, text.removeprefix("/usr")):
+            if found := _said("dpkg", "-S", candidate):
+                owner = found.split(": ")[0]
+                name = owner.split(":")[0]
+                query = _said(
+                    "dpkg-query", "-W", "-f=${Version}\\n${source:Package}", owner
+                )
+                copyright_file = Path("/usr/share/doc") / name / "copyright"
+                if query is None or not copyright_file.is_file():
+                    raise SystemExit(f"no version or copyright file of {name}")
+                version, source = query.split("\n")
+                text_ = copyright_file.read_text(encoding="utf-8", errors="replace")
+                return SystemPackage(name, version, source, text_)
+    raise SystemExit(f"{path} comes from no package")
+
+
+def system_notices(
+    files: list[Path],
+    find: Callable[[Path], SystemPackage] = dpkg_package,
+    common: Path = COMMON_LICENSES,
+) -> str:
+    """The notices for the libraries `files` of the build machine."""
+    found: dict[str, tuple[SystemPackage, list[str]]] = {}
+    for file in files:
+        package = find(file)
+        if package.name not in SYSTEM_PACKAGES:
+            raise SystemExit(
+                f"{file} is of the package {package.name}, whose license has not "
+                "been looked at; see SYSTEM_PACKAGES in packaging/notices.py"
+            )
+        found.setdefault(package.name, (package, []))[1].append(file.name)
+    lines, texts, referred = [], [], []
+    for name, (package, names) in sorted(found.items()):
+        lines.append(
+            f"{name} {package.version} ({SYSTEM_PACKAGES[name]})\n"
+            f"    {', '.join(sorted(names))}\n"
+            f"    "
+            + SYSTEM_SOURCE.format(source=package.source, version=package.version)
+        )
+        texts.append(_section(f"Copyright of {name}", package.copyright.strip("\n")))
+        referred += re.findall(
+            r"/usr/share/common-licenses/([A-Za-z0-9.+-]*[A-Za-z0-9+])",
+            package.copyright,
+        )
+    sections = [
+        _section(
+            "Libraries from the Linux build machine",
+            SYSTEM_INTRO + "\n" + "\n".join(lines),
+        ),
+        *texts,
+    ]
+    for name in sorted(set(referred)):
+        path = common / name
+        if not path.is_file():
+            raise SystemExit(f"a copyright file refers to {path}, which is not there")
+        text = path.read_text(encoding="utf-8", errors="replace").strip("\n")
+        sections.append(_section(f"License text: {name}", text))
+    return "\n".join(sections)
+
+
+def add_system_libraries(folder: Path, binaries: list[tuple[str, str, str]]) -> None:
+    """Append the libraries of the build machine among PyInstaller's `binaries`
+    to the notices in `folder`."""
+    files = from_the_system(binaries, [sys.prefix, sys.base_prefix])
+    with (folder / "THIRD-PARTY-NOTICES.txt").open("a", encoding="utf-8") as out:
+        out.write("\n" + system_notices(files) + "\n")
 
 
 def python_license() -> str:
