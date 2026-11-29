@@ -114,6 +114,37 @@ class Smoothing(StrictModel):
         return self
 
 
+class Baseline(StrictModel):
+    """A curve fitted to the y values and subtracted from them, before smoothing
+    and normalising (decision 0083); fits use what is left. y errors stay."""
+
+    shape: Literal["constant", "linear", "polynomial"] = "linear"
+    """The curve: a constant, a straight line, or a polynomial of `degree`."""
+    degree: int = Field(2, ge=2, le=9)
+    """Degree of the polynomial; not used by the other shapes."""
+    ranges: list[Range] = Field(default_factory=list)
+    """(lower, upper) x ranges in the shown unit that the curve is fitted to,
+    stretches without peaks; empty fits every point."""
+
+
+class Peaks(StrictModel):
+    """Mark the peaks of the values the plot shows, found by
+    scipy.signal.find_peaks (decision 0083); the values stay as they are."""
+
+    prominence: float | None = Field(None, gt=0.0)
+    """How far a peak must stand out from its surroundings, in the y unit
+    shown; None takes a tenth of the span of the values."""
+    distance: int = Field(1, ge=1)
+    """The points two peaks must at least be apart; of two closer ones the
+    lower is not marked."""
+    dips: bool = False
+    """Mark the dips instead, as in a transmission spectrum."""
+    labels: bool = True
+    """Write each peak's x beside it; off marks them with a triangle."""
+    decimals: int | None = Field(None, ge=0, le=10)
+    """Decimals of the written x; None writes four significant digits."""
+
+
 class ArtistBase(Identified):
     label: str | None = None
     """Legend entry; None means the artist is not listed."""
@@ -165,6 +196,8 @@ class LinePlot(ArtistBase):
     x_range: Range | None = None
     """(lower, upper) of the shown x values: only the rows within it, both ends
     included, are drawn, fitted and counted; None uses every row."""
+    baseline: Baseline | None = None
+    """A baseline subtracted from the y values; None leaves them."""
     smoothing: Smoothing | None = None
     """The y values smoothed; None draws them as they are. Fits use them."""
     normalize: Literal["max", "area"] | None = None
@@ -174,6 +207,8 @@ class LinePlot(ArtistBase):
     reduction: Reduction | None = None
     """Draw fewer points: groups of rows averaged or thinned; None draws every
     row. Fits use the reduced points."""
+    peaks: Peaks | None = None
+    """Mark the peaks of the values shown; None marks none."""
 
 
 class ScatterPlot(ArtistBase):
@@ -209,6 +244,8 @@ class ScatterPlot(ArtistBase):
     x_range: Range | None = None
     """(lower, upper) of the shown x values: only the rows within it, both ends
     included, are drawn, fitted and counted; None uses every row."""
+    baseline: Baseline | None = None
+    """A baseline subtracted from the y values; None leaves them."""
     smoothing: Smoothing | None = None
     """The y values smoothed; None draws them as they are. Fits use them."""
     normalize: Literal["max", "area"] | None = None
@@ -218,6 +255,8 @@ class ScatterPlot(ArtistBase):
     reduction: Reduction | None = None
     """Draw fewer points: groups of rows averaged or thinned; None draws every
     row. Fits use the reduced points."""
+    peaks: Peaks | None = None
+    """Mark the peaks of the values shown; None marks none."""
 
 
 class ErrorBand(StrictModel):
@@ -280,6 +319,8 @@ class ErrorbarPlot(ArtistBase):
     x_range: Range | None = None
     """(lower, upper) of the shown x values: only the rows within it, both ends
     included, are drawn, fitted and counted; None uses every row."""
+    baseline: Baseline | None = None
+    """A baseline subtracted from the y values; None leaves them."""
     smoothing: Smoothing | None = None
     """The y values smoothed; None draws them as they are. Fits use them."""
     normalize: Literal["max", "area"] | None = None
@@ -289,6 +330,8 @@ class ErrorbarPlot(ArtistBase):
     reduction: Reduction | None = None
     """Draw fewer points: groups of rows averaged or thinned; None draws every
     row. Fits use the reduced points."""
+    peaks: Peaks | None = None
+    """Mark the peaks of the values shown; None marks none."""
 
 
 class Histogram(ArtistBase):

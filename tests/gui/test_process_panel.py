@@ -8,7 +8,7 @@ import pytest
 
 from figscribe.commands import SetField
 from figscribe.gui import Document, MainWindow
-from figscribe.model import Smoothing
+from figscribe.model import Baseline, Peaks, Smoothing
 from figscribe.tools.operations import Toolbox, ToolError
 from figscribe.tools.workspace import ProjectWorkspace
 from tests.test_process import made
@@ -119,3 +119,75 @@ def test_smoothing_a_short_series_can_be_turned_on(window) -> None:
     window.document.push(SetField(plot.id, ("left_out",), list(range(8, 20))))
     _editor(window, "smoothing").click()
     assert _plot(window).smoothing.window == 7
+
+
+def test_a_baseline_and_its_ranges_in_the_panel(window) -> None:
+    _editor(window, "baseline").click()
+    assert _plot(window).baseline == Baseline()
+    assert not _editor(window, "baseline", "degree").isEnabled()
+    line = _editor(window, "baseline", "ranges")
+    assert line.placeholderText() == "every point"
+    line.setText("0 to 5, 15 to 19")
+    line.editingFinished.emit()
+    assert _plot(window).baseline.ranges == [(0.0, 5.0), (15.0, 19.0)]
+    window.document.select(_plot(window).id)
+    assert _editor(window, "baseline", "ranges").text() == "0 to 5, 15 to 19"
+    _choose(_editor(window, "baseline", "shape"), "polynomial")
+    assert _editor(window, "baseline", "degree").isEnabled()
+    line = _editor(window, "baseline", "ranges")
+    line.setText("nonsense")
+    line.editingFinished.emit()
+    assert "such as 0 to 5" in window.properties.error
+    line.setText("0,5 to 4,5; 15 to 19")  # decimal commas
+    line.editingFinished.emit()
+    assert _plot(window).baseline.ranges == [(0.5, 4.5), (15.0, 19.0)]
+    line = _editor(window, "baseline", "ranges")
+    line.setText("")
+    line.editingFinished.emit()
+    assert _plot(window).baseline.ranges == []
+
+
+def test_peaks_in_the_panel(window) -> None:
+    _editor(window, "peaks").click()
+    assert _plot(window).peaks == Peaks()
+    line = _editor(window, "peaks", "prominence")
+    assert line.placeholderText() == "a tenth of the span"
+    line.setText("0.5")
+    line.editingFinished.emit()
+    assert _plot(window).peaks.prominence == 0.5
+    _editor(window, "peaks", "labels").click()
+    window.document.select(_plot(window).id)
+    assert not _editor(window, "peaks", "decimals").isEnabled()
+    _editor(window, "peaks").click()
+    assert _plot(window).peaks is None
+
+
+def test_a_peaks_label_is_no_note_of_its_own(window, qtbot) -> None:
+    plot = _plot(window)
+    window.document.push(SetField(plot.id, ("peaks",), Peaks(prominence=0.05)))
+    window.show()
+    qtbot.waitExposed(window)
+    preview = window.preview
+    ax = preview._figure.axes[0]
+    label = ax.texts[0]
+    box = label.get_window_extent(preview._figure.canvas.get_renderer())
+    point = preview._to_widget(*box.get_points().mean(axis=0))
+    assert preview._note_at(point) is None
+    found = preview.text_at(point)
+    assert found is None or found.path != ("text",)
+    preview.context_menu(point)  # no crash
+    before = window.document.project.model_dump_json()
+    preview.move_note(label.get_gid(), 10, 10)
+    assert window.document.project.model_dump_json() == before
+
+
+def test_one_stretch_may_be_typed_with_decimal_commas(window) -> None:
+    _editor(window, "baseline").click()
+    for typed, ranges in (
+        ("0,5 to 4,5", [(0.5, 4.5)]),
+        ("0 to 5,15 to 19", [(0.0, 5.0), (15.0, 19.0)]),
+    ):
+        line = _editor(window, "baseline", "ranges")
+        line.setText(typed)
+        line.editingFinished.emit()
+        assert _plot(window).baseline.ranges == ranges

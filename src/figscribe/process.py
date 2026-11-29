@@ -1,4 +1,4 @@
-"""Smoothing and normalising the values of a plot (decision 0083).
+"""Baseline, smoothing and normalising the values of a plot (decision 0083).
 
 `plot_data` calls this for a plot that asks for it, so the renderer, the fits,
 the dialogs and the code generator all get the same values. The script makes
@@ -11,12 +11,12 @@ from dataclasses import replace
 
 import numpy as np
 from scipy.ndimage import uniform_filter1d
-from scipy.signal import savgol_filter
+from scipy.signal import find_peaks, savgol_filter
 
-from figscribe.convert import PlotData, plot_data
+from figscribe.convert import PlotData, plot_data, within
 from figscribe.fit.run import FitError, kept
 from figscribe.io.errors import DataError
-from figscribe.model.artists import FitCurve, ResidualPlot, Smoothing
+from figscribe.model.artists import Baseline, FitCurve, ResidualPlot, Smoothing
 from figscribe.model.figure import Figure
 
 
@@ -56,7 +56,8 @@ def not_computable(figure: Figure, data) -> dict[str, str]:
 def processes(plot) -> bool:
     """Whether the plot's values are computed from its columns."""
     return any(
-        getattr(plot, name, None) is not None for name in ("smoothing", "normalize")
+        getattr(plot, name, None) is not None
+        for name in ("baseline", "smoothing", "normalize")
     )
 
 
@@ -76,6 +77,8 @@ def processed(plot, shown: PlotData) -> PlotData:
     plot computes from them; every row of the file still."""
     rows = measured(plot, shown)
     y, yerr = shown.y, shown.yerr
+    if plot.baseline is not None:
+        y = y - baseline_curve(plot.baseline, shown.x, y, rows)
     if plot.smoothing is not None:
         y = smoothed(plot.smoothing, y, rows)
     if plot.normalize is not None:
@@ -98,6 +101,72 @@ def divisor(how: str, x: np.ndarray, y: np.ndarray, rows: np.ndarray) -> float:
     if not by > 0:
         raise ProcessError(f"normalising needs a {what} above zero")
     return by
+
+
+def peak_rows(plot, shown: PlotData) -> np.ndarray:
+    """The points of `shown` that are searched for peaks."""
+    rows = np.isfinite(shown.x) & np.isfinite(shown.y)
+    if not shown.reduced:  # fewer points have the rows taken out already
+        rows &= shown.used & kept(len(shown.x), plot.left_out)
+    return rows
+
+
+def outside_breaks(
+    places: np.ndarray, shown: PlotData, x_breaks, y_breaks
+) -> np.ndarray:
+    """The places not within a break of the axes the plot is drawn against."""
+    for values, ends in ((shown.x, x_breaks), (shown.y, y_breaks)):
+        for a, b in ends:
+            at = values[places]
+            places = places[~((at > a) & (at < b))]
+    return places
+
+
+def peaks_of(plot, shown: PlotData) -> np.ndarray:
+    """The places, in `shown`, of the peaks the plot marks: of the points it
+    draws that are measured and not left out."""
+    how = plot.peaks
+    rows = peak_rows(plot, shown)
+    places = np.flatnonzero(rows)
+    values = -shown.y[rows] if how.dips else shown.y[rows]
+    if values.size < 3:
+        return places[:0]
+    prominence = how.prominence or PROMINENCE * np.ptp(values)
+    found, _ = find_peaks(values, prominence=prominence, distance=how.distance)
+    return places[found]
+
+
+PROMINENCE = 0.1
+"""Of the span of the values: how far a peak stands out unless it is said."""
+
+
+def peak_text(value: float, decimals: int | None, comma: bool) -> str:
+    """The x of a peak as it is written beside it."""
+    text = f"{value:.4g}" if decimals is None else f"{value:.{decimals}f}"
+    return text.replace(".", ",") if comma else text
+
+
+def degree_of(how: Baseline) -> int:
+    return {"constant": 0, "linear": 1}.get(how.shape, how.degree)
+
+
+def baseline_curve(
+    how: Baseline, x: np.ndarray, y: np.ndarray, rows: np.ndarray
+) -> np.ndarray:
+    """The baseline at every x: a polynomial fitted by least squares to the
+    values of `rows` within its ranges, all of them without ranges."""
+    base = rows
+    if how.ranges:
+        base = rows & np.logical_or.reduce([within(x, ends) for ends in how.ranges])
+    degree = degree_of(how)
+    if np.unique(x[base]).size < degree + 1:
+        where = "its ranges hold" if how.ranges else "the plot has"
+        count = int(base.sum())
+        raise ProcessError(
+            f"the baseline needs at least {degree + 1} points at different x to "
+            f"fit; {where} {count}"
+        )
+    return np.polynomial.Polynomial.fit(x[base], y[base], degree)(x)
 
 
 def smoothed(how: Smoothing, y: np.ndarray, rows: np.ndarray) -> np.ndarray:
