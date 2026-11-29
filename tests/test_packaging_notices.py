@@ -437,11 +437,36 @@ def test_system_libraries_are_named_with_source_license_and_texts(
         common=tmp_path,
     )
 
-    assert "libglib2.0-0 2.0-1 (LGPL-2.1-or-later)" in text
+    assert "libglib2.0-0 2.0-1 (LGPL-3.0)" in text
     assert "libglib-2.0.so.0, libgobject-2.0.so.0" in text
     assert "https://launchpad.net/ubuntu/+source/libglib2.0-0-src/2.0-1" in text
     assert "Copyright GLib authors." in text and "Copyright Thai authors" in text
     assert text.count("GNU LESSER GENERAL PUBLIC LICENSE 2.1") == 1
+
+
+def test_the_license_taken_comes_with_its_text(tmp_path: Path) -> None:
+    (tmp_path / "MPL-1.1").write_text("MOZILLA PUBLIC LICENSE 1.1")
+
+    text = notices.system_notices(
+        [Path("libcairo.so.2")],
+        find=lambda path: _package("libcairo2", "Copyright the cairo authors."),
+        common=tmp_path,
+    )
+
+    assert "libcairo2 2.0-1 (MPL-1.1)" in text
+    assert "MOZILLA PUBLIC LICENSE 1.1" in text
+
+
+def test_no_source_has_to_come_with_the_installer_itself() -> None:
+    """Pointing to the source on another server is enough for the LGPL of
+    version 3 and the MPL, not for the older LGPL (decision 0084)."""
+    older = [
+        name
+        for name, taken in notices.SYSTEM_PACKAGES.items()
+        if taken.startswith("LGPL-2")
+    ]
+
+    assert older == []
 
 
 def test_an_undecided_system_library_stops_the_build(tmp_path: Path) -> None:
