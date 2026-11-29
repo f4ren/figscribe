@@ -10,6 +10,11 @@ release open in every later one.
 - A project saved with 0.3.0 after the data of a fit changed (a new version of
   the file, another column, a changed range) may still hold the old curve. Select
   the fit and choose *Fit again with the current data*.
+- A fit that did not converge is no longer drawn from its start values; it is
+  listed among the problems. Change its start values and fit again.
+- A project over a NumPy file with dates (`datetime64`), which 0.3.0 plotted as
+  large integers, does not draw it until the file is read again: right-click the
+  data file, *Use another file…* and choose the same file.
 - Some figures look different: where the grid is shown at both kinds of ticks,
   the minor lines are now thinner, and a log axis spanning about a decade with
   an SI prefix can show more numbers.
