@@ -9,15 +9,18 @@ import pytest
 from figscribe.fit import add_fit, refit
 from figscribe.io import load_data
 from figscribe.model import (
+    Axes,
     AxisSpec,
     Baseline,
     Conversion,
     ErrorBand,
     FitCurve,
+    GridLayout,
     LinePlot,
     Peaks,
     PredefinedFit,
     Reduction,
+    ReferenceLine,
     Smoothing,
 )
 from tests.codegen.test_equivalence import _assert_same
@@ -223,4 +226,29 @@ def test_labels_and_triangles_in_one_panel(tmp_path: Path) -> None:
 def test_a_style_does_not_change_the_dpi_of_the_script(tmp_path, name: str) -> None:
     project, _, _ = made(tmp_path)
     project.figures[0].stylesheet = name
+    _assert_same(project, tmp_path)
+
+
+@pytest.mark.parametrize(
+    "artists",
+    [[], [ReferenceLine(at=2.0)], [ReferenceLine(orientation="vertical", at=2.0)]],
+    ids=["empty", "a horizontal line", "a vertical line"],
+)
+def test_a_panel_without_data_under_rounded_limits(tmp_path: Path, artists) -> None:
+    project, _, plot = made(tmp_path)
+    figure = project.figures[0]
+    figure.stylesheet = "classic"  # axes.autolimit_mode: round_numbers
+    figure.layout = GridLayout(cols=2)
+    figure.axes.append(Axes(col=1, artists=artists))
+    _assert_same(project, tmp_path)
+
+
+@pytest.mark.parametrize("line", [True, False], ids=["with a line", "alone"])
+def test_room_for_labels_keeps_the_rounded_limits(tmp_path: Path, line: bool) -> None:
+    project, _, _ = made(tmp_path, peaks=Peaks(prominence=0.1))
+    figure = project.figures[0]
+    figure.stylesheet = "classic"
+    if line:
+        at = ReferenceLine(orientation="vertical", at=9.0)
+        figure.axes[0].artists.append(at)
     _assert_same(project, tmp_path)

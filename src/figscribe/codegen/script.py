@@ -2328,7 +2328,9 @@ class _Writer:
                     room = LABEL_ROOM if artist.peaks.labels else MARK_ROOM
                     rooms[target] = max(room, rooms.get(target, 0.0))
         for target, room in rooms.items():
-            self.emit(f"{target}.margins(y={room})  # room at the outermost peaks")
+            self.emit(
+                f"{target}.margins(y={room}, tight=None)  # room at the outermost peaks"
+            )
         if axes.legend.visible:
             self._legend(ax, axes.legend, right)
 

@@ -329,7 +329,10 @@ def _render(
                 _apply_date_ticks(ax, name, fitting)
             else:
                 _apply_ticks(ax, name, fitting, comma, others, key in broken)
-            if rounded:
+            # Only where something is plotted: drawing leaves the range of an
+            # empty axis alone, and so must this.
+            data = ax.dataLim.intervalx if name == "x" else ax.dataLim.intervaly
+            if rounded and np.isfinite(data).all():
                 ax.autoscale_view(scalex=name == "x", scaley=name == "y")
 
         for i, (hide_x, hide_y) in enumerate(hidden_tick_labels(figure)):
@@ -725,7 +728,9 @@ def _mark_peaks(
             room = LABEL_ROOM if how.labels else MARK_ROOM
             rooms[target] = max(room, rooms.get(target, 0.0))
     for target, room in rooms.items():  # for what stands at the outermost ones
-        target.margins(y=room)
+        # tight=None: by default margins() would also stop a style such as
+        # "classic" from rounding the limits, of both axes.
+        target.margins(y=room, tight=None)
 
 
 def _draw_artist(
