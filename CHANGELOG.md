@@ -32,6 +32,7 @@ release open in every later one.
   a linear panel sharing the x axis of a logarithmic one; for minor ticks off
   on one of two panels sharing a broken axis; and, under `classic`, for ranges
   of panels sharing an axis.
+  A fit saved before keeps its result; fit again where the two differ.
 - Fixed (in 0.3.0 too): typed ticks much closer together than the axis range
   made Matplotlib place up to millions of minor ticks, and the window stopped
   responding; they are left out and listed now.

@@ -48,6 +48,7 @@ from figscribe.model.timeaxes import (
     as_dates,
     date_axis,
     is_day,
+    marked_places,
     not_on_dates,
     peaks_on_dates,
     time_columns_of,
@@ -122,6 +123,7 @@ def validate_references(
             _check_date_axes(figure, ai, apath, is_time, issues)
             _check_unshowable(figure, ai, apath, is_time, issues)
             _check_ranges(figure, ai, apath, data, is_time, issues)
+            _check_far_marks(figure, ai, apath, data, is_time, issues)
 
             artists_by_id = {a.id: a for a in axes.artists}
             for field, why in style_problems(axes):
@@ -936,6 +938,43 @@ def _check_ranges(
         ends = (date_text(end) if dates else f"{end:g}" for end in (low, high))
         why = f"the typed {name} range {' to '.join(ends)} shows none of the data"
         issues.append(ReferenceIssue(f"{path}.{field}.limits", axes.id, why))
+
+
+FAR_DAYS = 3650.0
+"""How far from the data, in days, a mark on a date axis has to be, and ten
+times their span, to be taken for a number typed for another axis."""
+
+
+def _check_far_marks(
+    figure: Figure,
+    index: int,
+    path: str,
+    data,
+    is_time: IsTime,
+    issues: list[ReferenceIssue],
+) -> None:
+    """A number such as 12 is a date too, in January 1970: a mark left from a
+    numeric axis stretches a date axis over decades."""
+    if data is None:
+        return
+    axes = figure.axes[index]
+    for artist in axes.artists:
+        if not artist.visible:
+            continue
+        for value, field in marked_places(axes, artist):
+            if not date_axis(figure, index, field, is_time) or not is_day(value):
+                continue
+            plotted = _plotted(figure, index, field, data, is_time)
+            if not plotted:
+                continue
+            low, high = plotted[0]
+            if max(low - value, value - high) > max(FAR_DAYS, 10 * (high - low)):
+                why = (
+                    "lies years away from the data, perhaps typed for numbers; "
+                    "set it again"
+                )
+                issues.append(ReferenceIssue(path, artist.id, why))
+                break
 
 
 def _plotted(

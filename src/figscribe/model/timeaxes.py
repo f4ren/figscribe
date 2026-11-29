@@ -220,22 +220,28 @@ def unshowable(figure: Figure, index: int, is_time: IsTime) -> list[tuple]:
             if min(spec.ticks, default=1.0) <= 0:
                 found.append((axes, (field, "ticks"), f"some typed {name} ticks"))
     for artist in axes.artists:
-        right = artist.axis == "right" and axes.y_right is not None
-        x = dated.get("x", False)
-        y = dated.get("y_right" if right else "y", False)
-        if isinstance(artist, ReferenceLine):
-            places = [(artist.at, x if artist.orientation == "vertical" else y)]
-        elif isinstance(artist, ShadedSpan):
-            on = x if artist.orientation == "vertical" else y
-            places = [(artist.start, on), (artist.end, on)]
-        elif isinstance(artist, Annotation) and artist.coords == "data":
-            points = [p for p in (artist.position, artist.arrow_to) if p is not None]
-            places = [(v, on) for p in points for v, on in zip(p, (x, y), strict=True)]
-        else:
-            continue
-        if any(on and not is_day(value) for value, on in places):
+        if any(
+            dated.get(field, False) and not is_day(value)
+            for value, field in marked_places(axes, artist)
+        ):
             found.append((artist, None, "its place"))
     return found
+
+
+def marked_places(axes, artist) -> list[tuple[float, str]]:
+    """(number, axis field) of each place a mark is typed at in data
+    coordinates; nothing for other artists."""
+    right = artist.axis == "right" and axes.y_right is not None
+    y = "y_right" if right else "y"
+    if isinstance(artist, ReferenceLine):
+        return [(artist.at, "x" if artist.orientation == "vertical" else y)]
+    if isinstance(artist, ShadedSpan):
+        field = "x" if artist.orientation == "vertical" else y
+        return [(artist.start, field), (artist.end, field)]
+    if isinstance(artist, Annotation) and artist.coords == "data":
+        points = [p for p in (artist.position, artist.arrow_to) if p is not None]
+        return [pair for p in points for pair in zip(p, ("x", y), strict=True)]
+    return []
 
 
 def showable(figure: Figure, is_time: IsTime) -> Figure:

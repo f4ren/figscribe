@@ -340,6 +340,7 @@ def _render(
             # Reading the ranges above rounded them for the axes as they were
             # before the layout. Asked for again, drawing works them out as it
             # does for the script; after the loop, which reads every range.
+            # Private: autoscale() would also drop the ends the user typed.
             for ax, name, _ in ticked:
                 if _has_data(ax, name):
                     ax._request_autoscale_view(name)
