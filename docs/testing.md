@@ -52,8 +52,7 @@ exactly that.
 
 ## What a person checks
 
-About 15 minutes, before every release and for every pull request that
-changes what is seen. Use a real mouse or trackpad, on the platform at hand;
+Before every release and for every pull request that changes what is seen. Use a real mouse or trackpad, on the platform at hand;
 note the platform, the screen scaling and the theme in the pull request.
 
 1. **Start**: open figscribe without a project. The start page shows; open
@@ -150,7 +149,7 @@ note the platform, the screen scaling and the theme in the pull request.
     and select another plot of the same kind: it stays folded.
 
 22. **The gallery**: on the start page *Recent* (when there are recent projects)
-    comes right under the drop zone, then the layouts, then the fourteen example
+    comes right under the drop zone, then the layouts, then the fifteen example
     tiles, which show their pictures, titles and two lines of text in three
     columns, with nothing cut off, at the smallest window too (the page
     scrolls). *Try an example* scrolls to the gallery and *How it works* opens the
@@ -282,6 +281,40 @@ note the platform, the screen scaling and the theme in the pull request.
     mark peaks and dips, change prominence and distance, and look whether the
     labels keep clear of the frame, each other and the curve at the figure's
     real size. Export the script and run it.
+42. **Number format and decimal comma** (decision 0071): in the axis form
+    under *Scale* choose *Number format* fixed decimals, then scientific; the
+    ticks follow and nothing overlaps at the figure's real size. Tick *Decimal
+    comma* in the figure's *Text*: every axis and color bar writes 1,5, while
+    legend, notes and typed tick labels stay as written. Export the script and
+    run it.
+43. **Open frame, a reversed axis, minor grid lines** (decisions 0067, 0068,
+    0073): *Ticks and frame* > *Open frame* leaves the left and bottom axis; a
+    panel with a right y axis keeps it. In the axis form tick *Direction* >
+    *Highest value first*, with an automatic and with a typed range, and zoom
+    and pan. Show the grid at major and minor ticks: the minor lines are
+    thinner, and *Minor grid color*, *width* and *style* change only them.
+44. **Draw a function** (decision 0078): *Insert > Add Reference >
+    Function…*, type `a * exp(-x / tau)`; a field appears for each name, the
+    curve follows what you type, and the range of the data does not move. Try
+    it in an empty panel, on log axes and with a legend. A formula that cannot
+    be read is refused with the reason.
+45. **A fit beyond the data** (decision 0074): in the fit dialog type *Draw
+    curve from … to …* wider than the data: the part outside is dashed. Change
+    *Curve from, to* in the panel, tick *To the axis limits*, then switch off
+    *Mark the part beyond the data* and set the line of that part.
+46. **A changed file with a fit** (decision 0076): with a fit in the figure,
+    change a value of the data file in another program and take the new
+    version: curve, parameters and residuals follow at once, and one undo takes
+    all of it back. Do the same with rows removed until the fit cannot run: it
+    is listed among the problems. Open a project saved by 0.3.0 with a fit,
+    select the fit and *Fit again with the current data*.
+47. **Use another file** (decision 0075): open an example, right-click its
+    data file in *Contents* > *Use another file…* and choose your own file with
+    other column names: the dialog asks which column takes whose place, and
+    plots and fits follow. Undo.
+48. **Real files**: use data from your own instruments, not made for this
+    test: a spreadsheet, an HDF5 file, a logger with timestamps and a spectrum.
+    Note anything that is read wrongly, looks wrong or needs a workaround.
 
 Anything wrong goes into the roadmap as a task with how to reproduce it, or,
 if it can be tested, first into a failing test.

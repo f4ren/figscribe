@@ -110,7 +110,7 @@ release open in every later one.
   grid color*, *width* and *style* (decision 0073).
 - **Two more examples:** *Up to the zinc point*, a broken axis with a fit
   across it, and *An infrared spectrum*, wavenumbers from high to low with an
-  open frame and a decimal comma (fourteen in all).
+  open frame and a decimal comma (fifteen with the pendulum above).
 - **Broken axes.** Cut a stretch out of an x or y axis, for a measurement far
   from the rest: right-click the empty stretch in the preview (or the panel in
   the outline), or use *Add a break* in the axis form under *Scale*; several
