@@ -4077,6 +4077,13 @@ license figscribe takes it under, the address of its source, its copyright
 file and the license texts that file refers to. The packages are listed one by
 one (`SYSTEM_PACKAGES`); a library of a package not listed stops the build.
 
+The source is pointed to (Ubuntu's, on Launchpad), not shipped with the
+release. The LGPL-3.0 and the MPL-1.1 allow another server; the older LGPL asks
+for the source from the same place or a written offer. So the libraries that
+are "LGPL 2 or later" are taken under version 3, and cairo, which is "LGPL-2.1
+or MPL-1.1", under the MPL. Whoever distributes stays responsible for the source
+being available. This is a reading of the licenses, not legal advice.
+
 ### Alternatives considered
 
 **Leaving the system libraries out** of the AppImage and taking the host's: it

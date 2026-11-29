@@ -136,7 +136,9 @@ UNLISTED = {
 # The Ubuntu packages whose libraries go into the AppImage, each with the license
 # figscribe takes its library under (a package's other files may be under
 # others). A library of a package not named here stops the build: see what it is
-# under before adding it, and leave a GPL one out in figscribe.spec.
+# under before adding it, and leave a GPL one out in figscribe.spec. The source
+# is pointed to, not shipped: where a library is "LGPL 2 or later" it is taken
+# under version 3, and cairo under the MPL, which both allow that.
 SYSTEM_PACKAGES = {
     **dict.fromkeys(
         [
@@ -159,10 +161,10 @@ SYSTEM_PACKAGES = {
             "libsystemd0",
             "libthai0",
         ],
-        "LGPL-2.1-or-later",
+        "LGPL-3.0",  # "or later" in each of them
     ),
-    "libcairo-gobject2": "LGPL-2.1-only",  # or MPL-1.1
-    "libcairo2": "LGPL-2.1-only",  # or MPL-1.1
+    "libcairo-gobject2": "MPL-1.1",  # or LGPL-2.1
+    "libcairo2": "MPL-1.1",  # or LGPL-2.1
     **dict.fromkeys(
         [
             "libbrotli1",
@@ -228,15 +230,20 @@ SYSTEM_PACKAGES = {
     "zlib1g": "Zlib",
 }
 
+# Texts of licenses taken that the notices do not hold already (the LGPL and GPL
+# of version 3 are there for Qt).
+TAKEN_TEXTS = {"MPL-1.1": "MPL-1.1"}
+
 SYSTEM_SOURCE = "https://launchpad.net/ubuntu/+source/{source}/{version}"
 COMMON_LICENSES = Path("/usr/share/common-licenses")
 
 SYSTEM_INTRO = """\
 Libraries of Ubuntu that are in the AppImage, each with the license figscribe
-takes it under, the files it provides and where its source is. The libraries are
-separate files in the AppImage and may be replaced with other builds: unpack it
-with `--appimage-extract`. The copyright file of each package follows, then the
-license texts those files refer to.
+takes it under, the files it provides and where its source is available under
+that license. The libraries are separate files in the AppImage and may be
+replaced with other builds: unpack it with `--appimage-extract`. The texts of
+the LGPL-3.0 and the GPL-3.0 are with Qt's, above. The copyright file of each
+package follows, then the further license texts.
 """
 
 
@@ -497,9 +504,26 @@ def system_notices(
             + SYSTEM_SOURCE.format(source=package.source, version=package.version)
         )
         texts.append(_section(f"Copyright of {name}", package.copyright.strip("\n")))
+        if taken_text := TAKEN_TEXTS.get(SYSTEM_PACKAGES[name]):
+            referred.append(taken_text)
         referred += re.findall(
             r"/usr/share/common-licenses/([A-Za-z0-9.+-]*[A-Za-z0-9+])",
             package.copyright,
+        )
+    texts_referred, missing = {}, []
+    for name in sorted(set(referred)):
+        # Some copyright files write GPL-2.0 for the file called GPL-2.
+        names = [name, name.removesuffix(".0")]
+        there = next((n for n in names if (common / n).is_file()), None)
+        if there is None:
+            missing.append(str(common / name))
+        else:
+            texts_referred[there] = (common / there).read_text(
+                encoding="utf-8", errors="replace"
+            )
+    if missing:
+        raise SystemExit(
+            f"copyright files refer to {', '.join(missing)}, which is not there"
         )
     sections = [
         _section(
@@ -508,12 +532,8 @@ def system_notices(
         ),
         *texts,
     ]
-    for name in sorted(set(referred)):
-        path = common / name
-        if not path.is_file():
-            raise SystemExit(f"a copyright file refers to {path}, which is not there")
-        text = path.read_text(encoding="utf-8", errors="replace").strip("\n")
-        sections.append(_section(f"License text: {name}", text))
+    for name, text in sorted(texts_referred.items()):
+        sections.append(_section(f"License text: {name}", text.strip("\n")))
     return "\n".join(sections)
 
 
