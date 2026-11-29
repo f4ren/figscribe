@@ -30,6 +30,33 @@ analysis.binaries = [
     if not Path(entry[0]).name.lower().startswith(LEFT_OUT)
 ]
 
+if sys.platform.startswith("linux"):
+    # To be decided: what comes from the build machine, which no wheel's license
+    # files cover (roadmap R9). Listed with its package and license.
+    import subprocess
+
+    python = [Path(p).resolve() for p in (sys.prefix, sys.base_prefix)]
+    for name, source, kind in sorted(analysis.binaries):
+        if kind == "SYMLINK" or any(
+            Path(source).resolve().is_relative_to(p) for p in python
+        ):
+            continue
+        found = ""
+        for path in (str(Path(source).resolve()), source):
+            for candidate in (path, path.removeprefix("/usr")):
+                said = subprocess.run(
+                    ["dpkg", "-S", candidate], capture_output=True, text=True
+                )
+                if not said.returncode:
+                    found = found or said.stdout.split(":")[0]
+        licenses = set()
+        copyright = Path("/usr/share/doc") / found / "copyright"
+        if found and copyright.is_file():
+            for line in copyright.read_text(errors="replace").splitlines():
+                if line.startswith("License:"):
+                    licenses.add(line.removeprefix("License:").strip())
+        print(f"SYSTEMLIB|{name}|{source}|{found}|{'; '.join(sorted(licenses))}")
+
 archive = PYZ(analysis.pure)  # noqa: F821
 
 
