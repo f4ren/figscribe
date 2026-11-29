@@ -300,6 +300,11 @@ def _render(
             ticked += drawn
             axs[i] = ax
 
+        # The ranges still to be worked out when drawing starts, as in the
+        # script: reading one here already does it. (Private, as the request
+        # below: nothing public says what is pending.)
+        pending = [(ax, name) for ax, name, _ in ticked if ax._stale_viewlims[name]]
+
         broken = _break_scales(figure, axs, twins, dated)
         # The gids and sides of the date axes.
         date_sides = {
@@ -342,10 +347,9 @@ def _render(
             # Reading the ranges above rounded them for the axes as they were
             # before the layout. Asked for again, drawing works them out as it
             # does for the script; after the loop, which reads every range.
-            # Private: autoscale() would also drop the ends the user typed.
-            for ax, name, _ in ticked:
-                if _has_data(ax, name):
-                    ax._request_autoscale_view(name)
+            # Not autoscale(), which would drop the ends the user typed.
+            for ax, name in pending:
+                ax._request_autoscale_view(name)
 
         for i, (hide_x, hide_y) in enumerate(hidden_tick_labels(figure)):
             ax = axs[i]
@@ -375,16 +379,6 @@ def _render(
     fig.figscribe_breaks = broken
     fig.figscribe_break_ticks = broken_ticks
     return fig
-
-
-def _has_data(ax: MplAxes, name: str) -> bool:
-    """Whether something is plotted along the axis, here or on a panel sharing
-    it; the range of an empty axis is left alone."""
-    siblings = getattr(ax, f"get_shared_{name}_axes")().get_siblings(ax)
-    return any(
-        np.isfinite(getattr(other.dataLim, f"interval{name}")).all()
-        for other in siblings
-    )
 
 
 def _break_scales(

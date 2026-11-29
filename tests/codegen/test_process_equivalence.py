@@ -403,3 +403,23 @@ def test_close_typed_ticks_on_one_of_two_shared_panels(
     _assert_same(project, tmp_path)
     problems = [i.message for i in validate_references(project, data)]
     assert not any("Locator" in p for p in problems)
+
+
+@pytest.mark.parametrize("style", ["classic", "default"])
+@pytest.mark.parametrize("orientation", ["horizontal", "vertical"])
+@pytest.mark.parametrize("below", [False, True], ids=["alone", "below data"])
+def test_a_panel_with_only_a_reference_line(
+    tmp_path, style, orientation, below
+) -> None:
+    project, data, plot = made(tmp_path)
+    figure = project.figures[0]
+    figure.stylesheet = style
+    line = ReferenceLine(orientation=orientation, at=0.4)
+    figure.axes = [Axes(artists=[line])]
+    if below:
+        figure.axes = [
+            Axes(row=0, artists=[LinePlot(x=plot.x, y=plot.y)]),
+            Axes(row=1, artists=[line]),
+        ]
+        figure.layout = GridLayout(rows=2, share_x="col")
+    _assert_same(project, tmp_path)
