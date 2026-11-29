@@ -27,6 +27,11 @@ release open in every later one.
 - The problem list names a typed axis range that shows none of the data, as one
   left from another version of a file, or one reaching zero or below on a log
   axis; a new version that turns numbers into dates or back says so.
+- Fixed (in 0.3.0 too): preview and Python script differed for a formula with
+  powers in the last bit, which showed in poorly determined fits; for curves on
+  a linear panel sharing the x axis of a logarithmic one; for minor ticks off
+  on one of two panels sharing a broken axis; and, under `classic`, for ranges
+  of panels sharing an axis.
 - Fixed (in 0.3.0 too): typed ticks much closer together than the axis range
   made Matplotlib place up to millions of minor ticks, and the window stopped
   responding; they are left out and listed now.

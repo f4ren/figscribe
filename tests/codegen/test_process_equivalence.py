@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from figscribe.fit import add_fit, refit
@@ -18,6 +19,7 @@ from figscribe.model import (
     ErrorBand,
     Figure,
     FitCurve,
+    FunctionPlot,
     GridLayout,
     LinePlot,
     Peaks,
@@ -25,6 +27,7 @@ from figscribe.model import (
     Project,
     Reduction,
     ReferenceLine,
+    ScatterPlot,
     Smoothing,
     validate_references,
 )
@@ -301,3 +304,59 @@ def test_ticks_typed_far_closer_than_the_range(tmp_path: Path, field: str) -> No
     assert any("minor ticks" in p for p in problems)
     script = _assert_same(project, tmp_path)
     assert f"{field}axis.minorticks_on()" not in script
+
+
+@pytest.mark.parametrize("empty", [0, 1], ids=["the first", "the second"])
+def test_rounded_limits_of_an_axis_shared_with_an_empty_panel(tmp_path, empty):
+    project, _, plot = made(tmp_path)
+    # Ends that rounding to the ticks moves.
+    rows = "".join(f"{i * 600},{np.sin(i):.4f},0.1\n" for i in range(41))
+    (tmp_path / "d.csv").write_text("x,y,dy\n" + rows)
+    source = csv_source(tmp_path / "d.csv", tmp_path)
+    project.sources = [source.model_copy(update={"id": project.sources[0].id})]
+    figure = project.figures[0]
+    panels = [Axes(row=i) for i in range(2)]
+    panels[1 - empty].artists = [ScatterPlot(x=plot.x, y=plot.y)]
+    figure.axes = panels
+    figure.width_mm, figure.height_mm = 175.0, 120.0
+    figure.stylesheet = "classic"
+    figure.layout = GridLayout(rows=2, share_x="col")
+    _assert_same(project, tmp_path)
+
+
+@pytest.mark.parametrize("off", [0, 1], ids=["the first", "the second"])
+def test_minor_ticks_off_on_one_of_two_broken_shared_panels(tmp_path, off) -> None:
+    project, _, plot = made(tmp_path)
+    panels = [Axes(row=i, artists=[LinePlot(x=plot.x, y=plot.y)]) for i in range(2)]
+    panels[0].x = AxisSpec(breaks=[(8.0, 11.0)])
+    panels[off].x = panels[off].x.model_copy(update={"minor_ticks": False})
+    figure = project.figures[0]
+    figure.axes = panels
+    figure.layout = GridLayout(rows=2, share_x="col")
+    _assert_same(project, tmp_path)
+
+
+@pytest.mark.parametrize("log", [0, 1], ids=["the first is log", "the second"])
+@pytest.mark.parametrize("what", ["function", "fit"])
+def test_curves_where_a_partner_makes_the_axis_log(tmp_path, log, what) -> None:
+    project, data, plot = made(tmp_path, x_range=(1.0, 19.0))
+    panels = [Axes(row=i, artists=[]) for i in range(2)]
+    curve = 1 - log
+    line = LinePlot(x=plot.x, y=plot.y, x_range=(1.0, 19.0))
+    panels[curve].artists.append(line)
+    panels[log].artists.append(LinePlot(x=plot.x, y=plot.y, x_range=(1.0, 19.0)))
+    panels[log].x = AxisSpec(scale="log")
+    if what == "function":
+        panels[curve].artists.append(FunctionPlot(expression="x / 5"))
+    figure = project.figures[0]
+    figure.axes = panels
+    figure.layout = GridLayout(rows=2, share_x="col")
+    if what == "fit":
+        fit = FitCurve(
+            target=line.id,
+            model=PredefinedFit(name="linear"),
+            curve_range=(0.01, 19.0),
+        )
+        add_fit(project, fit).apply(project)
+        refit(project, fit.id, load_data(project, tmp_path)).apply(project)
+    _assert_same(project, tmp_path)

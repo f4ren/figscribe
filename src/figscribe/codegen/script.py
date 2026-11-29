@@ -2469,7 +2469,7 @@ class _Writer:
         """The tick step, minor ticks and tick numbers of an axis."""
         how, value = minor_ticks(spec)
         if key in self.break_ticks:
-            self._placed_ticks(ax, name, self.break_ticks[key])
+            self._placed_ticks(ax, name, self.break_ticks[key], shared)
         else:
             if spec.ticks is None and spec.major_step is not None:
                 step = _num(spec.major_step)
@@ -2509,7 +2509,9 @@ class _Writer:
                 labelsize=_num(spec.tick_size),
             )
 
-    def _placed_ticks(self, ax: str, name: str, ticks: tuple) -> None:
+    def _placed_ticks(
+        self, ax: str, name: str, ticks: tuple, shared: list[AxisSpec]
+    ) -> None:
         """The ticks of a broken axis, each written out: Matplotlib would put
         some into the gaps."""
         major, labels, minor = ticks
@@ -2517,7 +2519,9 @@ class _Writer:
         self._tick_list(f"{ax}.set_{name}ticks", major, kwargs)
         if minor:
             self._tick_list(f"{ax}.set_{name}ticks", minor, {"minor": "True"})
-        elif self.figure.stylesheet is not None:
+        elif self.figure.stylesheet is not None or any(
+            minor_ticks(other)[0] != "off" for other in shared
+        ):  # a panel sharing the axis may have set some
             self.emit(f"{ax}.{name}axis.minorticks_off()")
 
     def _tick_list(self, call: str, ticks: list[float], kwargs: dict[str, str]) -> None:

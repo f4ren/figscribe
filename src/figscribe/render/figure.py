@@ -24,7 +24,7 @@ from matplotlib.ticker import (
 from matplotlib.transforms import offset_copy
 
 from figscribe.convert import convert, plot_data, within
-from figscribe.function import evaluator, sets_limits, x_span
+from figscribe.function import evaluator, log_x, sets_limits, x_span
 from figscribe.io.errors import DataError
 from figscribe.model import (
     AllanDeviationPlot,
@@ -287,6 +287,7 @@ def _render(
                 places,
                 {field for j, field in dated if j == i},
                 skipped,
+                log_x(figure, i),
             )
             _mark_peaks(figure, axes, ax, drawn, data, skipped | unmarked, cuts)
             if len(drawn) > 2:
@@ -334,11 +335,14 @@ def _render(
                 _apply_date_ticks(ax, name, fitting)
             else:
                 _apply_ticks(ax, name, fitting, comma, others, key in broken)
-            # Only where something is plotted: drawing leaves the range of an
-            # empty axis alone, and so must this.
-            data = ax.dataLim.intervalx if name == "x" else ax.dataLim.intervaly
-            if rounded and np.isfinite(data).all():
-                ax.autoscale_view(scalex=name == "x", scaley=name == "y")
+
+        if rounded:
+            # Reading the ranges above rounded them for the axes as they were
+            # before the layout. Asked for again, drawing works them out as it
+            # does for the script; after the loop, which reads every range.
+            for ax, name, _ in ticked:
+                if _has_data(ax, name):
+                    ax._request_autoscale_view(name)
 
         for i, (hide_x, hide_y) in enumerate(hidden_tick_labels(figure)):
             ax = axs[i]
@@ -368,6 +372,16 @@ def _render(
     fig.figscribe_breaks = broken
     fig.figscribe_break_ticks = broken_ticks
     return fig
+
+
+def _has_data(ax: MplAxes, name: str) -> bool:
+    """Whether something is plotted along the axis, here or on a panel sharing
+    it; the range of an empty axis is left alone."""
+    siblings = getattr(ax, f"get_shared_{name}_axes")().get_siblings(ax)
+    return any(
+        np.isfinite(getattr(other.dataLim, f"interval{name}")).all()
+        for other in siblings
+    )
 
 
 def _break_scales(
@@ -541,6 +555,7 @@ def _draw_axes(
     places: Mapping[str, tuple] | None = None,
     dated: set[str] = frozenset(),
     skipped: set[str] = frozenset(),
+    x_log: bool = False,
 ) -> list[tuple[MplAxes, str, AxisSpec]]:
     """Draw one panel; returns its axes whose ticks are still to be placed."""
     if axes.title is not None:
@@ -569,7 +584,7 @@ def _draw_axes(
         # The breaks of the y axis are the left one's.
         cut = breaks if target is ax else (breaks[0], [])
         place = (places or {}).get(artist.id)
-        _draw_artist(artist, target, data, artists, comma, cut, x_limits, place)
+        _draw_artist(artist, target, data, artists, comma, cut, x_limits, place, x_log)
 
     if axes.legend.visible:
         _draw_legend(axes.legend, ax, right).set_gid(axes.id)
@@ -751,6 +766,7 @@ def _draw_artist(
     cut: tuple[Breaks, Breaks] = ([], []),
     x_limits: tuple[float, float] | None = None,
     place: tuple | None = None,
+    x_log: bool = False,
 ) -> None:
     """Draw one artist; `artists` finds the plots that fits and residuals
     refer to, wherever in the figure they are."""
@@ -803,9 +819,9 @@ def _draw_artist(
     elif isinstance(artist, AllanDeviationPlot):
         _draw_allan(artist, ax, data, common, cut)
     elif isinstance(artist, FunctionPlot):
-        _draw_function(artist, ax, common, cut, *place)
+        _draw_function(artist, ax, common, cut, *place, x_log)
     elif isinstance(artist, FitCurve):
-        _draw_fit(artist, ax, data, artists, common, cut, x_limits)
+        _draw_fit(artist, ax, data, artists, common, cut, x_limits, x_log)
     elif isinstance(artist, ResidualPlot):
         _draw_residuals(artist, ax, data, artists, common, cut)
     else:
@@ -1181,6 +1197,7 @@ def _draw_function(
     cut: tuple[Breaks, Breaks],
     span: tuple[float, float] | None,
     sets: str,
+    x_log: bool,
 ) -> None:
     """The formula over `span`; nothing where it cannot be read or there is no
     range. `sets` says which limits it sets, as `function.sets_limits`."""
@@ -1188,7 +1205,8 @@ def _draw_function(
     if f is None or span is None:
         return
     low, high = span
-    xs = _samples(low, high, cut[0], ax.get_xscale() == "log" and low > 0)
+    # From the model: a panel that shares the axis may set its scale only later.
+    xs = _samples(low, high, cut[0], x_log and low > 0)
     if xs is None:
         return
     ys = f(xs)
@@ -1219,6 +1237,7 @@ def _draw_fit(
     common: dict,
     cut: tuple[Breaks, Breaks],
     x_limits: tuple[float, float] | None,
+    x_log: bool,
 ) -> None:
     """The fitted model across the ends given to it, else across its fit range,
     where there is data, or across all the data; nothing before a fit."""
@@ -1242,7 +1261,7 @@ def _draw_fit(
     # Evenly in log x for an Allan deviation, and over ends of the user's, which
     # may reach across decades.
     log = (
-        ax.get_xscale() == "log"
+        x_log
         and low > 0
         and (
             isinstance(target, AllanDeviationPlot)
