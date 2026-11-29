@@ -26,7 +26,8 @@ release open in every later one.
 - Fixed: a NumPy file of `datetime64` was read as large integers.
 - The problem list names a typed axis range that shows none of the data, as one
   left from another version of a file, or one reaching zero or below on a log
-  axis; a new version that turns numbers into dates or back says so.
+  axis, and a mark left years from the data on a date axis; a new version that
+  turns numbers into dates or back says so.
 - Fixed (in 0.3.0 too): preview and Python script differed for a formula with
   powers in the last bit, which showed in poorly determined fits; for curves on
   a linear panel sharing the x axis of a logarithmic one; for minor ticks off
