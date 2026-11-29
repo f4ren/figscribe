@@ -116,3 +116,12 @@ def test_right_clicking_the_preview_adds_one_where_clicked(window: MainWindow) -
     next(a for a in menu.actions() if a.text() == "Shade an x range here").trigger()
     span = document.figure.axes[0].artists[-1]
     assert isinstance(span, ShadedSpan) and span.start < x < span.end
+
+
+@pytest.mark.parametrize("kind", ["refline", "span"])
+@pytest.mark.parametrize(("low", "at"), [(-1.0, 3.0), (1.0, -1.0), (-1.0, None)])
+def test_a_log_axis_that_shows_less_than_nothing(kind, low, at) -> None:
+    """Panels sharing an axis may leave a log one with a range below zero; a
+    right click there must still offer its lines."""
+    made = marking(kind, "vertical", low, 10.0, log=True, at=at)
+    assert made is not None
