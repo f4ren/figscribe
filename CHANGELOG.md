@@ -3,7 +3,7 @@
 What changed in each release of figscribe. Project files written by a
 release open in every later one.
 
-## 0.4.0
+## 0.4.0 — 2026-11-30
 
 **Before you update**
 
@@ -22,7 +22,8 @@ release open in every later one.
 **In short:** spreadsheets (Excel, LibreOffice Calc) and HDF5 files, date and
 time axes, baseline, smoothing, normalising and peaks, functions drawn without
 data, fits drawn beyond the data, broken axes, number formats and the decimal
-comma, *Use another file…*, and many fixes.
+comma, *Use another file…*, a much faster start of the installed program, and many
+fixes.
 
 ### New and changed
 

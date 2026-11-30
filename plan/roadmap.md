@@ -5,7 +5,7 @@ left off. The brief stays the vision; this file is the work list. It is written
 so that a coding session can take the next open task and finish it without
 asking what was meant.
 
-**State as of 2026-11-29** (branch `develop`):
+**State as of 2026-11-30** (branch `develop`):
 
 - M1 to M6 of the brief are done: model, renderer, code generator with the
   pixel equivalence test, GUI with import, property panel, outline, undo/redo,
@@ -27,11 +27,11 @@ asking what was meant.
 - About 3,000 tests run in about five minutes in parallel; CI is green on
   Linux, Windows and macOS with Python 3.11 and 3.13, and a further job runs
   the fast tests at the oldest allowed versions (decision 0044). Decisions
-  0001 to 0083 are in [`docs/decisions.md`](../docs/decisions.md).
-- 0.1.0 (2026-10-26), 0.2.0 (2026-10-29) and 0.3.0 (2026-11-05) are released, on
-  PyPI, and since 0.3.0 with installers for macOS, Windows and Linux on the
-  GitHub release; `main` is at 0.3.0 (PR #136). What `develop` has gained since
-  is under "Unreleased" in the [changelog](../CHANGELOG.md).
+  0001 to 0085 are in [`docs/decisions.md`](../docs/decisions.md).
+- 0.1.0 (2026-10-26), 0.2.0 (2026-10-29), 0.3.0 (2026-11-05) and 0.4.0
+  (2026-11-30) are released, on PyPI, and since 0.3.0 with installers for macOS,
+  Windows and Linux on the GitHub release; `main` is at 0.4.0. What `develop`
+  gains next goes under "Unreleased" in the [changelog](../CHANGELOG.md).
 
 The findings below marked **(verified)** were reproduced on 2026-10-23; the
 reproduction is given so a session can turn it into a failing test first.
@@ -95,7 +95,7 @@ here is done; its follow-ups ("only if asked") stay in its text.
   after all~~ done (*Use another file…*, 0075).
 
 **Phase 4 — M7: polish and release**
-- **R9** release 0.4, when the user says so.
+- **R9** 0.4.0 is released; left: trying it in the field.
 - **R1** style templates for journals (`[decide]` `text.usetex`). **R2**
   snapping and alignment guides. **R3** the dpi at export (TIFF, EPS and the
   transparent background are built, 0065). **R4** installers (done in 0.3.0: PyInstaller, decision 0066; the macOS disk
@@ -111,8 +111,8 @@ F15 is done (0078), Excel and Calc files (F7.3, 0079, asked for by the user
 2026-11-27), HDF5 (F7.1, 0081) and date axes (F5.5, 0082). Next, asked for by
 the user 2026-11-28: F10 (done, 0083). Then F6 several files as one series,
 F1.5 a confidence band, and a legend entry for the part of a curve beyond the data.
-**The release of 0.4 (R9) waits** until the user says so; no 0.3.1. B7 item 5,
-the GUI at small sizes, needs no answer. The lab user's
+0.4.0 was released on 2026-11-30 (R9). B7 item 5, the GUI at small sizes,
+needs no answer. The lab user's
 requests of 2026-11-04 are all done.
 
 ---
@@ -2061,26 +2061,25 @@ needs signed releases first.
 
 ### R9 Release 0.4 — S
 
-Waits for the user's word (2026-11-27). It carries everything under
-"Unreleased" in the changelog.
+Released on 2026-11-30, at the user's word.
 
-1. Add what is new to the manual checklist (`docs/testing.md`): a broken axis,
-   number format and decimal comma, minor grid lines, a curve beyond the data,
-   *Use another file…* with other column names, a changed file with a fit,
-   *Check for Updates…*, a sheet from a real Excel and LibreOffice, an HDF5
-   file from a real instrument. Then go
-   through the checklist (B7.5), on macOS at least. *Done* (2026-11-29): the
-   steps are in the checklist; the AppImage's system libraries are named and
-   GNU readline, under the GPL, is left out (0084, proposed). *Open:* the pass
-   itself; the AppImage of 0.3.0 still carries readline; the AppImage project's
-   runtime in front of the AppImage is not named.
-2. Version 0.4.0; date the changelog's section, and say first that a project
-   saved with 0.3.0 after a change of a fit's data may hold an old curve:
-   *Fit again with the current data*. *Done* (2026-11-29) but for the date,
-   which is added to the `## 0.4.0` heading on the day of the release.
-3. `develop` into `main`, tag `v0.4.0`, the GitHub release (PyPI and the
-   installers); install one and open an example.
+1. ~~The manual checklist~~: what is new is in `docs/testing.md`; the AppImage's
+   system libraries are named and GNU readline, under the GPL, is left out
+   (0084). The pass itself was **skipped**: the user releases and tries it in
+   the field; the macOS app was only installed and started. The AppImage of
+   0.3.0, which carries readline, is removed from that release.
+2. ~~Version 0.4.0 and the changelog~~, done.
+3. ~~`develop` into `main`, the GitHub release `v0.4.0` (PyPI and the
+   installers)~~, done.
 4. Tell the lab user: their requests of 2026-11-04 are in it.
+
+Left, found on the way:
+
+- What the user finds in the field becomes a task with how to reproduce it.
+- The first start after installing or updating takes some 20 s on a Mac without
+  anything to see (0085): show a window, or list the fonts behind it.
+- The AppImage project's runtime in front of the AppImage is not named in the
+  license notices.
 
 ---
 

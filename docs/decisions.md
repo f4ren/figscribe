@@ -4056,8 +4056,8 @@ the filter:** the points stay correlated, which a fit cannot be told.
 
 ## 0084 — The AppImage: no GNU readline, and its system libraries named
 
-2026-11-29. Proposed (found while preparing 0.4, roadmap R9; for the user to
-confirm).
+2026-11-29. Accepted (found while preparing 0.4, roadmap R9; confirmed by the
+user 2026-11-30).
 
 ### Context
 
@@ -4098,7 +4098,8 @@ runtime), which no list here names.
 
 ## 0085 — The installed program keeps Matplotlib's list of fonts
 
-Status: accepted (2026-11-30)
+2026-11-30. Accepted (the user asked for a faster start before 0.4 is
+released).
 
 ### Context
 
