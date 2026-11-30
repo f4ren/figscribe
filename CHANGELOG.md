@@ -3,16 +3,30 @@
 What changed in each release of figscribe. Project files written by a
 release open in every later one.
 
-## Unreleased
+## 0.4.0 — 2026-11-30
 
-- Fixed (in 0.3.0 too): the installed program took several seconds longer at
-  every start, about nine on a Mac, because it listed the system's fonts again
-  each time. It now keeps that list; only the first start after installing or
-  updating makes it (decision 0085).
-- Fixed (in 0.3.0 too): the AppImage carried the GNU readline library, which is
-  under the GPL and which figscribe does not use. It is left out, and the
-  AppImage's license notices now name the system libraries it takes from the
-  machine it is built on (decision 0084).
+**Before you update**
+
+- A project saved with 0.3.0 after the data of a fit changed (a new version of
+  the file, another column, a changed range) may still hold the old curve. Select
+  the fit and choose *Fit again with the current data*.
+- A fit that did not converge is no longer drawn from its start values; it is
+  listed among the problems. Change its start values and fit again.
+- A project over a NumPy file with dates (`datetime64`), which 0.3.0 plotted as
+  large integers, does not draw its figure until the file is read again:
+  right-click the data file, *Use another file…* and choose the same file.
+- Some figures look different: where the grid is shown at both kinds of ticks,
+  the minor lines are now thinner, and a log axis spanning about a decade with
+  an SI prefix can show more numbers.
+
+**In short:** spreadsheets (Excel, LibreOffice Calc) and HDF5 files, date and
+time axes, baseline, smoothing, normalising and peaks, functions drawn without
+data, fits drawn beyond the data, broken axes, number formats and the decimal
+comma, *Use another file…*, a much faster start of the installed program, and many
+fixes.
+
+### New and changed
+
 - **Baseline and peaks.** A constant, straight line or polynomial fitted in
   the x ranges you give (stretches without peaks) is subtracted before smoothing
   and normalising; peaks (or dips) of the values shown are marked with their x
@@ -31,35 +45,10 @@ release open in every later one.
   shows the time since the start in s, min, h or days instead, which fits and
   the other tools need. A time zone is read as written, not converted. The
   Python script reads and plots the same dates (decision 0082).
-- Fixed: a NumPy file of `datetime64` was read as large integers.
 - The problem list names a typed axis range that shows none of the data, as one
   left from another version of a file, or one reaching zero or below on a log
   axis, and a mark left years from the data on a date axis; a new version that
   turns numbers into dates or back says so.
-- Fixed (in 0.3.0 too): preview and Python script differed for a formula with
-  powers in the last bit, which showed in poorly determined fits; for curves on
-  a linear panel sharing the x axis of a logarithmic one; for minor ticks off
-  on one of two panels sharing a broken axis; and, under `classic` and other
-  styles that round ranges, for panels that share an axis or hold only a
-  reference line. A fit saved before keeps its result; fit again where the two
-  differ.
-- Fixed (in 0.3.0 too): typed ticks much closer together than the axis range
-  made Matplotlib place up to millions of minor ticks, and the window stopped
-  responding; they are left out and listed now.
-- Fixed (in 0.3.0 too): the Python script of a reversed log axis whose typed
-  range reaches zero or below drew another range than the preview.
-- Fixed (in 0.3.0 too): with minor ticks off on one of two panels that share an
-  axis, the Python script could draw them all the same.
-- Fixed (in 0.3.0 too): with the style `classic`, a panel without data got
-  another range in the preview than in the Python script.
-- Fixed (in 0.3.0 too): with the style `classic` the Python script saved the
-  figure at 100 dpi instead of the figure's, and with a style file of your own
-  at the resolution that file sets.
-- Fixed (in 0.3.0 too): giving a shaded range the same two ends was refused but
-  kept all the same.
-- Fixed (in 0.3.0 too): the assistant could write a fit's result itself, which
-  was then drawn as if figscribe had computed it; and its check for too many
-  ticks did not look at a new version of a data file.
 - The installers' license notices name the Rust libraries compiled into their
   packages, with the licenses' texts (decision 0080).
 - **HDF5 files** (`.h5`, `.hdf5`, `.he5`, `.nxs`). The import shows the tree of
@@ -75,33 +64,9 @@ release open in every later one.
   notes or dates do no harm unless plotted. The Python script reads the same
   file and needs `python-calamine`, a new dependency (decision 0079). A new
   example shows it: a pendulum with times, computed columns and *g*.
-- Fixed (in 0.3.0 too): the Python script of a figure whose data file's name
-  starts with a digit, such as `2026-11-27 run.csv`, or is a Python word, did
-  not run.
 - **Draw a function.** *Insert > Add Reference > Function…*: a formula such as
   `a * exp(-x / tau)` as a theory curve or a guide, with a field in the panel
   for each name. It moves no axis limits beside data (decision 0078).
-- Fixed (in 0.3.0 too): a fit that did not converge was drawn from its start
-  values while the Python script stopped with an error. It is now drawn by
-  neither and listed among the problems.
-- Fixed (in 0.3.0 too): a unit change no longer restarts an own formula from
-  ones, which could "converge" to nonsense. It starts from the values it had,
-  and is left not fitted where that fails.
-- Fixed (in 0.3.0 too): *Change the fit…* rounded start values and bounds to
-  six digits on *Update fit*.
-- Fixed: when the assistant changed how a file is read and fitted or edited in
-  the same batch, the fit was run on the data as read before.
-- **Fixed: a fit kept its old curve over new data**, in 0.3.0 too. The window
-  and its export drew the old fit while the Python script fitted again, after
-  any of these: *Use the new version* or *Locate file…* for a changed file,
-  another column, the y errors switched off, *Draw fewer points*, another way
-  of reading the file, or a fit's range, model or held values changed by the
-  assistant. The fit is now run again in the same step; one that cannot be is
-  left not fitted and listed among the problems. A project saved after one of
-  those changes still has the old curve: select the fit and *Fit again with the
-  current data* (decision 0076).
-- Fixed: *Change the fit…* no longer rounds the fit range's ends to six digits
-  when you press *Update fit*.
 - **Use another file.** Draw a figure, such as an example, with your own data:
   right-click the data file in *Contents* and *Use another file…*. The file is
   read like the old one; where its columns have other names, you choose which
@@ -149,6 +114,66 @@ release open in every later one.
   model list and the buttons stay in view. On a large screen it looks as before.
 - A disabled check box and a disabled number field with decimals are grey now, as
   the other disabled fields were.
+
+### Fixed
+
+- Fixed (in 0.3.0 too): the installed program took several seconds longer at
+  every start, about nine on a Mac, because it listed the system's fonts again
+  each time. It now keeps that list; only the first start after installing or
+  updating makes it (decision 0085).
+- Fixed (in 0.3.0 too): the AppImage carried the GNU readline library, which is
+  under the GPL and which figscribe does not use. It is left out, and the
+  AppImage's license notices now name the system libraries it takes from the
+  machine it is built on (decision 0084).
+- Fixed: a NumPy file of `datetime64` was read as large integers.
+- Fixed (in 0.3.0 too): preview and Python script differed for a formula with
+  powers in the last bit, which showed in poorly determined fits; for curves on
+  a linear panel sharing the x axis of a logarithmic one; for minor ticks off
+  on one of two panels sharing a broken axis; and, under `classic` and other
+  styles that round ranges, for panels that share an axis or hold only a
+  reference line. A fit saved before keeps its result; fit again where the two
+  differ.
+- Fixed (in 0.3.0 too): typed ticks much closer together than the axis range
+  made Matplotlib place up to millions of minor ticks, and the window stopped
+  responding; they are left out and listed now.
+- Fixed (in 0.3.0 too): the Python script of a reversed log axis whose typed
+  range reaches zero or below drew another range than the preview.
+- Fixed (in 0.3.0 too): with minor ticks off on one of two panels that share an
+  axis, the Python script could draw them all the same.
+- Fixed (in 0.3.0 too): with the style `classic`, a panel without data got
+  another range in the preview than in the Python script.
+- Fixed (in 0.3.0 too): with the style `classic` the Python script saved the
+  figure at 100 dpi instead of the figure's, and with a style file of your own
+  at the resolution that file sets.
+- Fixed (in 0.3.0 too): giving a shaded range the same two ends was refused but
+  kept all the same.
+- Fixed (in 0.3.0 too): the assistant could write a fit's result itself, which
+  was then drawn as if figscribe had computed it; and its check for too many
+  ticks did not look at a new version of a data file.
+- Fixed (in 0.3.0 too): the Python script of a figure whose data file's name
+  starts with a digit, such as `2026-11-27 run.csv`, or is a Python word, did
+  not run.
+- Fixed (in 0.3.0 too): a fit that did not converge was drawn from its start
+  values while the Python script stopped with an error. It is now drawn by
+  neither and listed among the problems.
+- Fixed (in 0.3.0 too): a unit change no longer restarts an own formula from
+  ones, which could "converge" to nonsense. It starts from the values it had,
+  and is left not fitted where that fails.
+- Fixed (in 0.3.0 too): *Change the fit…* rounded start values and bounds to
+  six digits on *Update fit*.
+- Fixed: when the assistant changed how a file is read and fitted or edited in
+  the same batch, the fit was run on the data as read before.
+- **Fixed: a fit kept its old curve over new data**, in 0.3.0 too. The window
+  and its export drew the old fit while the Python script fitted again, after
+  any of these: *Use the new version* or *Locate file…* for a changed file,
+  another column, the y errors switched off, *Draw fewer points*, another way
+  of reading the file, or a fit's range, model or held values changed by the
+  assistant. The fit is now run again in the same step; one that cannot be is
+  left not fitted and listed among the problems. A project saved after one of
+  those changes still has the old curve: select the fit and *Fit again with the
+  current data* (decision 0076).
+- Fixed: *Change the fit…* no longer rounds the fit range's ends to six digits
+  when you press *Update fit*.
 - Fixed: in the fit dialog the chosen model was written in white on pale blue,
   and a model with the keyboard focus in white on white. Their text is dark now.
 - Fixed: changing a plot's units now reaches its fit's residuals and the
