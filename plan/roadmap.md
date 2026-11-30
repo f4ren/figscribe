@@ -5,7 +5,7 @@ left off. The brief stays the vision; this file is the work list. It is written
 so that a coding session can take the next open task and finish it without
 asking what was meant.
 
-**State as of 2026-11-27** (branch `develop`):
+**State as of 2026-11-29** (branch `develop`):
 
 - M1 to M6 of the brief are done: model, renderer, code generator with the
   pixel equivalence test, GUI with import, property panel, outline, undo/redo,
@@ -18,14 +18,16 @@ asking what was meant.
   settings that grey out when they do nothing. Since 0.3.0: number formats
   and the decimal comma, broken and inverted axes, minor grid lines of their
   own, an open frame, a fit drawn beyond the data, *Use another file…* with a
-  choice of columns, a check for updates, and two more examples (fourteen in
-  all). Fits are now run again whenever what they were fitted to changes
-  (0076), which fixes a fault of 0.3.0.
+  choice of columns, a check for updates, a function drawn without data,
+  Excel, Calc and HDF5 files, date axes, smoothing, normalising, baseline and
+  peaks, and three more examples (fifteen in all). Fits are now run again
+  whenever what they were fitted to changes (0076), which fixes a fault of
+  0.3.0.
 - M7 is open: style templates, snapping and alignment guides, and the screenshots of R4.
-- About 2,300 tests run in about three minutes in parallel; CI is green on
+- About 3,000 tests run in about five minutes in parallel; CI is green on
   Linux, Windows and macOS with Python 3.11 and 3.13, and a further job runs
   the fast tests at the oldest allowed versions (decision 0044). Decisions
-  0001 to 0076 are in [`docs/decisions.md`](../docs/decisions.md).
+  0001 to 0083 are in [`docs/decisions.md`](../docs/decisions.md).
 - 0.1.0 (2026-10-26), 0.2.0 (2026-10-29) and 0.3.0 (2026-11-05) are released, on
   PyPI, and since 0.3.0 with installers for macOS, Windows and Linux on the
   GitHub release; `main` is at 0.3.0 (PR #136). What `develop` has gained since
@@ -1832,7 +1834,7 @@ interaction up to about 1e6 points, with downsampling in the preview only.
 
 **Done** (decision 0054): the project is written to a temporary file and
 replaced atomically, the version before stays as `<name>.figscribe.bak`, and a
-read-only file is still refused. **Autosave and recovery: done** (decision 0063, proposed): a recovery file
+read-only file is still refused. **Autosave and recovery: done** (decision 0063): a recovery file
 every minute while there are unsaved changes, offered on the next open after a
 crash.
 
@@ -1943,7 +1945,7 @@ other objects, with guide lines; Alt disables snapping.
 TIFF (often required, with LZW compression) and EPS in addition to PDF, SVG
 and PNG; transparent background option; a dpi override at export time
 instead of a model field (see U2). *Export all figures* is done (F8).
-**TIFF, EPS and the transparent background are built** (decision 0065, proposed);
+**TIFF, EPS and the transparent background are built** (decision 0065);
 the dpi override waits for the answer on U2.
 
 ### R4 Release 0.1.0 — M
@@ -2067,9 +2069,11 @@ Waits for the user's word (2026-11-27). It carries everything under
    *Use another file…* with other column names, a changed file with a fit,
    *Check for Updates…*, a sheet from a real Excel and LibreOffice, an HDF5
    file from a real instrument. Then go
-   through the checklist (B7.5), on macOS at least. *Open:* the AppImage also
-   takes system libraries from the Linux build machine (so did 0.3.0); no list
-   names their licenses. Check what is in it before releasing.
+   through the checklist (B7.5), on macOS at least. *Done* (2026-11-29): the
+   steps are in the checklist; the AppImage's system libraries are named and
+   GNU readline, under the GPL, is left out (0084, proposed). *Open:* the pass
+   itself; the AppImage of 0.3.0 still carries readline; the AppImage project's
+   runtime in front of the AppImage is not named.
 2. Version 0.4.0; date the changelog's section, and say first that a project
    saved with 0.3.0 after a change of a fit's data may hold an old curve:
    *Fit again with the current data*.

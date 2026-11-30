@@ -4051,3 +4051,47 @@ baseline, against the wrong maximum. **Smoothed curves as plots of their own**
 that refer to another plot: one more kind of plot, while a second plot of the
 same columns shows raw and smoothed data already. **Propagating errors through
 the filter:** the points stay correlated, which a fit cannot be told.
+
+---
+
+## 0084 — The AppImage: no GNU readline, and its system libraries named
+
+2026-11-29. Proposed (found while preparing 0.4, roadmap R9; for the user to
+confirm).
+
+### Context
+
+PyInstaller takes into the AppImage not only Python and the wheels but also
+libraries of the Linux build machine, 81 of them (Qt's, GTK's for its GTK
+theme, and those they load). No notice named them (0080 covers Rust code only).
+One is GNU readline, under the GPL-3.0, collected for Python's `readline`
+module, which figscribe does not use. The AppImage of 0.3.0 contains it; the
+disk image for macOS, where that module uses the system's libedit, does not.
+
+### Decision
+
+The `readline` module and library are left out of every installer, and the
+installer test fails if they are collected. `packaging/notices.py` appends to
+the AppImage's notices each Ubuntu package that provides a library, with the
+license figscribe takes it under, the address of its source, its copyright
+file and the license texts that file refers to. The packages are listed one by
+one (`SYSTEM_PACKAGES`); a library of a package not listed stops the build.
+
+The source is pointed to (Ubuntu's, on Launchpad), not shipped with the
+release. The LGPL-3.0 and the MPL-1.1 allow another server; the older LGPL asks
+for the source from the same place or a written offer. So the libraries that
+are "LGPL 2 or later" are taken under version 3, and cairo, which is "LGPL-2.1
+or MPL-1.1", under the MPL. Whoever distributes stays responsible for the source
+being available. This is a reading of the licenses, not legal advice.
+
+### Alternatives considered
+
+**Leaving the system libraries out** of the AppImage and taking the host's: it
+would ask users to install them, and what is missing on which distribution
+cannot be tried here. **Dropping Qt's GTK theme**, which brings about twenty of
+them: it changes how the window looks on GNOME, for no license reason. **The
+license names from the copyright files alone:** many have no machine-readable
+form.
+
+Not covered: the small program in front of the AppImage (the AppImage project's
+runtime), which no list here names.

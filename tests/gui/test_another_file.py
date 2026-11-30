@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import numpy as np
 import pytest
 from PySide6.QtCore import QPoint, QPointF, Qt
 from PySide6.QtGui import QWheelEvent
@@ -14,7 +15,18 @@ from figscribe.fit import add_fit, refit
 from figscribe.gui import MainWindow
 from figscribe.gui.app import create_window
 from figscribe.gui.columndialog import NOT_THERE, ColumnDialog
-from figscribe.model import FitCurve, Hdf5Source, PredefinedFit, dumps
+from figscribe.io.numpyfile import numpy_source
+from figscribe.model import (
+    Axes,
+    ColumnRef,
+    Figure,
+    FitCurve,
+    Hdf5Source,
+    LinePlot,
+    PredefinedFit,
+    Project,
+    dumps,
+)
 
 
 @pytest.fixture
@@ -245,3 +257,30 @@ def test_another_file_is_offered_for_every_kind_of_data_file(
     window.outline.rebuild()
     menu = window.outline.context_menu(source.id)
     assert "Use another file…" in [a.text() for a in menu.actions()]
+
+
+def test_dates_a_project_of_0_3_does_not_record_are_read_again(
+    window: MainWindow, tmp_path: Path
+) -> None:
+    """0.3.0 took datetime64 for integers and recorded no column of dates. What
+    the window says to do about it has to be what helps."""
+    values = np.arange("2026-11-01T00", "2026-11-01T10", dtype="datetime64[h]")
+    path = tmp_path / "log.npz"
+    np.savez(path, log=np.column_stack([values, values]))
+    source = numpy_source(path, tmp_path).model_copy(update={"time_columns": []})
+    line = LinePlot(
+        x=ColumnRef(source=source.id, column=0),
+        y=ColumnRef(source=source.id, column=1),
+    )
+    project = Project(sources=[source], figures=[Figure(axes=[Axes(artists=[line])])])
+    saved = tmp_path / "log.figscribe"
+    saved.write_text(dumps(project), encoding="utf-8")
+
+    window.open_path(saved)
+    assert "Use another file…" in window.preview.error
+
+    messages = _answer(window, path)
+    window.use_another_file(source.id)
+
+    assert window.problems.count() == 0 and window.preview.error is None
+    assert messages == []
