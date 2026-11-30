@@ -27,12 +27,20 @@ the GUI as a whole and need no upkeep when something is added:
   with more: `FIGSCRIBE_STRESS_EXAMPLES=2000 python -m pytest
   tests/commands/test_undo_stress.py`. A failure comes with the shortest
   sequence that shows it; turn that into an ordinary test before fixing it.
+- **`tests/codegen/test_random_projects.py`** (B7) builds projects over all
+  the features at random (`tests/random_projects.py`) and checks that the list
+  of problems is made, that the script draws what the preview does and that
+  every plot left out is listed. A few fixed cases run each time; before a
+  release run more: `FIGSCRIBE_RANDOM_PROJECTS=1500 python -m pytest -n auto
+  tests/codegen/test_random_projects.py`. Add a new feature to the generator,
+  or it is not tried with the others.
 - **`tests/gui/test_every_action.py`** triggers every menu action of the main
   window and every entry of the outline's context menus. Dialogs are answered
   in the test; no action may end in an error that figscribe calls a bug.
 
 Both are marked `slow`: `pytest -m "not slow"` skips them while iterating,
-and CI runs them on one platform (Ubuntu, Python 3.13). Run the whole suite
+and CI runs the slow tests on one platform (Ubuntu, Python 3.13), in two jobs
+of their own (decision 0070). Run the whole suite
 with `-n auto --dist worksteal` (pytest-xdist, decision 0028): under a minute
 instead of two and a half.
 pytest-qt fails any test in which an exception reaches Qt's event loop.
@@ -44,8 +52,7 @@ exactly that.
 
 ## What a person checks
 
-About 15 minutes, before every release and for every pull request that
-changes what is seen. Use a real mouse or trackpad, on the platform at hand;
+Before every release and for every pull request that changes what is seen. Use a real mouse or trackpad, on the platform at hand;
 note the platform, the screen scaling and the theme in the pull request.
 
 1. **Start**: open figscribe without a project. The start page shows; open
@@ -74,7 +81,10 @@ note the platform, the screen scaling and the theme in the pull request.
    With 150 % or 200 % screen scaling, icons and text are sharp.
 10. **Theme**: switch the system to dark mode; text and lines stay readable.
 11. **Keyboard**: go through the import dialog and the property panel with
-    Tab and Enter only.
+    Tab and Enter only. On macOS, Tab
+    skips buttons and boxes unless *Keyboard navigation* is on (System
+    Settings > Keyboard); switch it on first. The automatic test
+    (`tests/gui/test_keyboard.py`) covers the fit and import dialogs only.
 12. **Clipboard and file manager** (what no test can see): *Edit > Copy
     Figure*, then paste into a slide (PowerPoint or Keynote) and a Word or
     LibreOffice document; the picture has the figure's size and is sharp.
@@ -84,7 +94,9 @@ note the platform, the screen scaling and the theme in the pull request.
     spaces and non-ASCII letters.
 13. **About**: *Help > About figscribe* shows the version and says that Qt is
     used under the LGPL-3.0. On macOS the entry is in the *Help* menu, not in
-    the application menu.
+    the application menu. *Help > Check for Updates…* in the **installed** app
+    (before a release also in each installer): online it says whether this is
+    the newest release, offline it says so in words, with the releases page.
 14. **Where am I**: select an axis in the figure and in the outline; the
     path above the settings leads back to its panel and the figure. With a
     right y axis and a long label, the outline rows stay readable.
@@ -137,7 +149,7 @@ note the platform, the screen scaling and the theme in the pull request.
     and select another plot of the same kind: it stays folded.
 
 22. **The gallery**: on the start page *Recent* (when there are recent projects)
-    comes right under the drop zone, then the layouts, then the twelve example
+    comes right under the drop zone, then the layouts, then the fifteen example
     tiles, which show their pictures, titles and two lines of text in three
     columns, with nothing cut off, at the smallest window too (the page
     scrolls). *Try an example* scrolls to the gallery and *How it works* opens the
@@ -227,6 +239,82 @@ note the platform, the screen scaling and the theme in the pull request.
     image program, a vector program): the size is right, the TIFF is sharp. Tick
     *File > Export with a Transparent Background*, export a PNG and put it on a
     coloured slide: no white box; the item stays ticked after a restart.
+
+35. **A double click on macOS** (decision 0066): in the installed app, double-click
+    a `.figscribe` file in Finder: figscribe starts and shows that project, not
+    the start page. With figscribe running, double-click another project: it
+    opens (after asking, when the shown one has unsaved changes).
+
+36. **A broken axis** (decision 0072): import points near 0 to 30 and one at
+    420. Right-click the empty stretch and break the x axis: ticks on both
+    sides, marks on the frame, nothing in the gap, no line across. Zoom and pan:
+    the gap and ticks follow. In the axis form change the ends, add a second
+    break, remove it. Export a PDF, and a PNG with a transparent background on a
+    coloured slide: the gap shows the slide. Export the script and run it.
+
+37. **A spreadsheet** (decision 0079): in Excel and in LibreOffice Calc, make a
+    sheet with a title row, names, units, a column computed by a formula, an
+    empty cell, a notes column and a second sheet; save as `.xlsx`, `.xls` and
+    `.ods`. Import each: the sheet, rows and units are proposed, the computed
+    values show, the notes column is named as not numbers. Change a value, save,
+    come back: the bar offers the new version. Export the script and run it.
+
+38. **HDF5** (decision 0081): import a file a real instrument or program wrote
+    (and a NeXus file if there is one). The tree shows what is in it and why
+    some entries cannot be taken; the proposed group, its units and the first
+    plot make sense; another entry in the dialog and in the panel works. Export
+    the script and run it. With a large file (some 100 MB), note how long the
+    dialog takes to open and to change the entry.
+39. **Dates** (decision 0082): import a logger's file with timestamps and a
+    spreadsheet with date cells saved by Excel or Calc. The axis reads well at
+    the figure's real size, for hours, days and months of data; typing the range
+    and placing a line from the right-click menu work; *x in: h since the start*
+    and back keeps the range and the marks; zoom and pan work. Export the script
+    and run it.
+40. **Smoothing and normalising** (decision 0083): on a measured spectrum with
+    noise, switch smoothing on, change method and window and see that the
+    peaks keep a sensible height; normalise to the maximum and to the area and
+    back, with typed axis limits; fit a smoothed plot and read the problem
+    list. Export the script and run it.
+41. **Baseline and peaks** (decision 0083): on a measured spectrum with a
+    sloping background, give ranges without peaks, try line and polynomial,
+    mark peaks and dips, change prominence and distance, and look whether the
+    labels keep clear of the frame, each other and the curve at the figure's
+    real size. Export the script and run it.
+42. **Number format and decimal comma** (decision 0071): in the axis form
+    under *Scale* choose *Number format* fixed decimals, then scientific; the
+    ticks follow and nothing overlaps at the figure's real size. Tick *Decimal
+    comma* in the figure's *Text*: every axis and color bar writes 1,5, while
+    legend, notes and typed tick labels stay as written. Export the script and
+    run it.
+43. **Open frame, a reversed axis, minor grid lines** (decisions 0067, 0068,
+    0073): *Ticks and frame* > *Open frame* leaves the left and bottom axis; a
+    panel with a right y axis keeps it. In the axis form tick *Direction* >
+    *Highest value first*, with an automatic and with a typed range, and zoom
+    and pan. Show the grid at major and minor ticks: the minor lines are
+    thinner, and *Minor grid color*, *width* and *style* change only them.
+44. **Draw a function** (decision 0078): *Insert > Add Reference >
+    Function…*, type `a * exp(-x / tau)`; a field appears for each name, the
+    curve follows what you type, and the range of the data does not move. Try
+    it in an empty panel, on log axes and with a legend. A formula that cannot
+    be read is refused with the reason.
+45. **A fit beyond the data** (decision 0074): in the fit dialog type *Draw
+    curve from … to …* wider than the data: the part outside is dashed. Change
+    *Curve from, to* in the panel, tick *To the axis limits*, then switch off
+    *Mark the part beyond the data* and set the line of that part.
+46. **A changed file with a fit** (decision 0076): with a fit in the figure,
+    change a value of the data file in another program and take the new
+    version: curve, parameters and residuals follow at once, and one undo takes
+    all of it back. Do the same with rows removed until the fit cannot run: it
+    is listed among the problems. Open a project saved by 0.3.0 with a fit,
+    select the fit and *Fit again with the current data*.
+47. **Use another file** (decision 0075): open an example, right-click its
+    data file in *Contents* > *Use another file…* and choose your own file with
+    other column names: the dialog asks which column takes whose place, and
+    plots and fits follow. Undo.
+48. **Real files**: use data from your own instruments, not made for this
+    test: a spreadsheet, an HDF5 file, a logger with timestamps and a spectrum.
+    Note anything that is read wrongly, looks wrong or needs a workaround.
 
 Anything wrong goes into the roadmap as a task with how to reproduce it, or,
 if it can be tested, first into a failing test.

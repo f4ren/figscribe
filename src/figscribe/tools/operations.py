@@ -39,7 +39,8 @@ from figscribe.commands import (
 )
 from figscribe.commands.core import ITEM_FIELDS, walk
 from figscribe.fit import FitError, add_fit, refit, set_left_out
-from figscribe.io import DataError
+from figscribe.function import set_expression
+from figscribe.io import DataError, load_data
 from figscribe.io.refresh import (
     read_differently,
     reading_options,
@@ -48,22 +49,45 @@ from figscribe.io.refresh import (
 )
 from figscribe.model import (
     Axes,
+    Baseline,
     Conversion,
     DataSource,
     Figure,
     FitCurve,
     FitModel,
+    FunctionPlot,
     Project,
+    Smoothing,
     validate_references,
 )
 from figscribe.model.artists import Artist
+from figscribe.model.sharing import typed_ticks
 from figscribe.render import render
 from figscribe.render.figure import style_context, tick_ranges
-from figscribe.render.ticks import too_many_ticks
-from figscribe.tools.workspace import Workspace, column_choices
-from figscribe.units import CONVERTIBLE, set_conversion, set_range
+from figscribe.render.ticks import as_drawn, counted_interval, too_many_ticks
+from figscribe.tools.workspace import DataProvider, Workspace, column_choices
+from figscribe.units import (
+    CONVERTIBLE,
+    PROCESSING,
+    changed_smoothing,
+    set_conversion,
+    set_processing,
+    set_range,
+)
 
-PROTECTED_SOURCE_FIELDS = frozenset({"path", "sha256", "columns", "row_count"})
+PROTECTED_SOURCE_FIELDS = frozenset(
+    {
+        "path",
+        "sha256",
+        "columns",
+        "time_columns",
+        "trim_times",
+        "row_count",
+        "format",
+        "first_column",
+        "holds",
+    }
+)
 """Set by importing a file in figscribe; a tool must not point a source
 elsewhere on the machine. How a file is read (delimiter, header...) may change."""
 
@@ -72,6 +96,11 @@ UNIT_FIELDS = ("x_conversion", "y_conversion", "x_range")
 
 _REFUSED = (CommandError, FitError, DataError)
 """Errors that mean the request cannot be carried out, as opposed to bugs."""
+
+COMPUTED = (
+    "a fit's result is computed by figscribe, never given; use the fit tool, or "
+    "change what the fit uses and it is run again"
+)
 
 PREVIEW_DPI = 150.0
 """Enough to judge a layout, at a fraction of the export's pixels."""
@@ -185,24 +214,45 @@ class Toolbox:
         command = self._set_field(self.workspace.project, object_id, path, value)
         return self._push(command, {})
 
+    def _data(self, project: Project) -> DataProvider:
+        """The data as `project` reads it: in a batch, with what its earlier
+        steps have changed about the files, which the workspace's does not."""
+        return load_data(project, self.workspace.base_dir)
+
     def _set_field(
         self, project: Project, object_id: str | None, path: list[str], value: Any
     ) -> Command:
         command = _set_field(project, object_id, path, value)
         if path == ["left_out"]:
             try:  # the plot's fits are fitted again without those rows
-                data = self.workspace.data
+                data = self._data(project)
                 return set_left_out(project, object_id, list(command.value), data)
             except FitError as exc:
                 raise ToolError(str(exc)) from exc
         plot = find(project, object_id)
+        if path[0] in PROCESSING and isinstance(plot, CONVERTIBLE):
+            value = command.value  # checked already, unless one setting of it
+            if len(path) == 2 and path[0] == "smoothing":
+                whole = changed_smoothing(plot.smoothing, path[1], value)
+                value = _validate(Smoothing, whole, path[0])
+            elif len(path) == 2:
+                whole = {**getattr(plot, path[0]).model_dump(), path[1]: value}
+                value = _validate(Baseline, whole, path[0])
+            try:
+                return set_processing(
+                    project, plot.id, path[0], value, self._data(project)
+                )
+            except FitError as exc:
+                raise ToolError(str(exc)) from exc
+        if path == ["expression"] and isinstance(plot, FunctionPlot):
+            return set_expression(project, object_id, command.value)
         if path[0] in UNIT_FIELDS and isinstance(plot, CONVERTIBLE):
             value = command.value
             if len(path) == 2:  # the whole conversion is checked, factor > 0 too
                 whole = {**getattr(plot, path[0]).model_dump(), path[1]: value}
                 value = _validate(Conversion, whole, path[0])
             try:  # the axis and the plot's fits follow, as in the panel
-                data = self.workspace.data
+                data = self._data(project)
                 if path[0] == "x_range":
                     return set_range(project, plot.id, value, data)
                 return set_conversion(project, plot.id, path[0][0], value, data)
@@ -252,6 +302,8 @@ class Toolbox:
         fixed: list[str] | None = None,
         bounds: dict[str, tuple[float | None, float | None]] | None = None,
         fit_range: tuple[float, float] | None = None,
+        curve_range: tuple[float, float] | None = None,
+        curve_to_limits: bool = False,
     ) -> dict[str, Any]:
         command, fit_id = _fit(
             self.workspace.project,
@@ -264,6 +316,8 @@ class Toolbox:
             fixed,
             bounds,
             fit_range,
+            curve_range,
+            curve_to_limits,
         )
         info = self._push(command, {"id": fit_id})
         info["result"] = find(self.workspace.project, fit_id).result.model_dump()
@@ -327,7 +381,7 @@ class Toolbox:
             "insert": lambda **a: _insert(project, **a),
             "remove": lambda **a: (_remove(project, **a), None),
             "move": lambda **a: (_move(project, **a), None),
-            "fit": lambda **a: _fit(project, self.workspace.data, **a),
+            "fit": lambda **a: _fit(project, self._data(project), **a),
         }
         if op not in builders:
             raise ToolError(
@@ -354,24 +408,36 @@ class Toolbox:
         project = self.workspace.project
         changed = project.model_copy(deep=True)
         command.apply(changed)
-        before = self._tick_problems(project)
-        for key, message in self._tick_problems(changed).items():
+        before = self._tick_problems(project, self.workspace.data)
+        # A change to the files, such as a new version, changes the ranges too.
+        data = (
+            self.workspace.data
+            if changed.sources == project.sources
+            else self._data(changed)
+        )
+        for key, message in self._tick_problems(changed, data).items():
             if key not in before:
                 raise ToolError(message)
 
-    def _tick_problems(self, project: Project) -> dict[tuple[str, str], str]:
+    def _tick_problems(
+        self, project: Project, data: DataProvider
+    ) -> dict[tuple[str, str], str]:
         problems = {}
         for figure in project.figures:
             try:
-                ranges = tick_ranges(figure, self.workspace.data)
+                ranges = tick_ranges(figure, data)
             except Exception:  # what cannot be drawn cannot freeze either
                 continue
-            for axes in figure.axes:
+            for index, axes in enumerate(figure.axes):
                 for field in ("x", "y", "y_right"):
                     spec = getattr(axes, field)
                     if (axes.id, field) not in ranges:
                         continue
-                    problem = too_many_ticks(spec, ranges[axes.id, field])
+                    counted = as_drawn(figure, index, field, spec)
+                    whole = ranges[axes.id, field]
+                    interval = counted_interval(counted, whole)
+                    typed = typed_ticks(figure, index, field)
+                    problem = too_many_ticks(spec, interval, whole, typed)
                     if problem is not None:
                         problems[axes.id, field] = f"{field} axis: {problem[1]}"
         return problems
@@ -404,6 +470,8 @@ def _set_field(
     if not path:
         raise ToolError("path is empty")
     owner: BaseModel = find(project, object_id)
+    if path[0] == "result" and isinstance(owner, FitCurve):
+        raise ToolError(COMPUTED)
     for part in path[:-1]:
         owner = _field_value(owner, part)
         if not isinstance(owner, BaseModel):
@@ -433,7 +501,20 @@ def _insert(
     if field == "sources":
         raise ToolError("data files are imported by the user in figscribe, not here")
     item = _validate(_ITEM_TYPES[field], object, field)
+    if _brings_a_result(item):
+        raise ToolError(COMPUTED)
     return InsertItem(parent_id, field, item, index), item.id
+
+
+def _brings_a_result(item: object) -> bool:
+    """Whether `item` is, or holds, a fit that says what its result is."""
+    if isinstance(item, FitCurve):
+        return item.result is not None
+    if isinstance(item, Axes):
+        return any(map(_brings_a_result, item.artists))
+    if isinstance(item, Figure):
+        return any(map(_brings_a_result, item.axes))
+    return False
 
 
 def _remove(project: Project, object_id: str) -> Command:
@@ -468,6 +549,8 @@ def _fit(
     fixed: list[str] | None = None,
     bounds: dict[str, tuple[float | None, float | None]] | None = None,
     fit_range: tuple[float, float] | None = None,
+    curve_range: tuple[float, float] | None = None,
+    curve_to_limits: bool = False,
 ) -> tuple[Macro, str]:
     """A FitCurve on `target_id`, in the target's axes, fitted at once; with
     `residuals` also their panel below, as the GUI's fit dialog makes it."""
@@ -491,6 +574,8 @@ def _fit(
             dict[str, tuple[float | None, float | None]], bounds or {}, "bounds"
         ),
         fit_range=_validate(tuple[float, float] | None, fit_range, "fit_range"),
+        curve_range=_validate(tuple[float, float] | None, curve_range, "curve_range"),
+        curve_to_limits=_validate(bool, curve_to_limits, "curve_to_limits"),
     )
     placed = add_fit(project, fit, residuals)
     staging = project.model_copy(deep=True)

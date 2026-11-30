@@ -62,11 +62,14 @@ TYPED = {
     "cols": ["3"],
     "zorder": ["5", "0.5"],  # to the front, or to the back
     "array": ["background"],
-    "decimal": [","],
+    "decimal": [",", "."],
     "comment": ["%"],
     "major_value": ["1"],
     "minor_tick_length": ["4"],  # 2 pt is Matplotlib's own
     "formula": ["x * 3 - 1", "x + 4"],  # linear, rising, and not the one it has
+    "ranges": ["0 to 2"],
+    "window": ["7"],
+    "distance": ["12"],  # more than the points between two ripples
 }
 """What is typed instead into fields where those texts would not do, tried
 in turn like the entries of a list until what is drawn changes."""
@@ -93,6 +96,11 @@ EXPECTED = {
         "the file has commas; no other separator reads it",
     ),
     "CsvSource.decimal": (REFUSED, "a comma, the only other mark, is the separator"),
+    "SheetSource.decimal": (REFUSED, "numbers stored as text with a comma"),
+    "SheetSource.header_row": (
+        "the figure cannot be drawn: DataError: no column 't'",
+        "another header row renames the columns the plots use, and says so",
+    ),
     "CsvSource.header_row": (
         "the figure cannot be drawn: DataError: no column 't'",
         "another header line renames the columns the plots use, and says so",
@@ -100,6 +108,14 @@ EXPECTED = {
 }
 """Fields whose right outcome in this project is not a visible change: the
 start of what the test reports, and why."""
+
+UNCHANGED = {
+    # Their columns rise steadily: marking their peaks marks none.
+    *((name, "peaks") for name in ("line", "points", "error bars")),
+    ("error band", "peaks"),
+    ("fewer points", "peaks"),
+}
+"""(object, field) of the settings that rightly draw the same here."""
 
 KNOWN = {}
 """Fields with a problem that is planned to be fixed: the roadmap item."""
@@ -126,6 +142,7 @@ OBJECTS: dict[str, Callable[[Project], str]] = {
     "points": _artist("scatter"),
     "error bars": _artist("errorbar"),
     "fewer points": _artist("errorbar", 1),
+    "processed": _artist("line", 2),
     "error band": _artist("errorbar", 2),
     "fit": _artist("fit"),
     "residuals": _artist("residual"),
@@ -138,6 +155,7 @@ OBJECTS: dict[str, Callable[[Project], str]] = {
     "color mesh": _artist("colormesh"),
     "CSV file": lambda p: p.sources[0].id,
     "NumPy file": lambda p: p.sources[1].id,
+    "spreadsheet": lambda p: p.sources[5].id,
 }
 
 
@@ -169,6 +187,9 @@ def test_every_field_works(qtbot, project_file: Path, name: str) -> None:
             if outcome is None or not outcome.startswith(expected):
                 got = outcome or "a visible change"
                 problems.append(f"{field}: expected {expected!r} ({why}), got {got}")
+        elif (name, field) in UNCHANGED:
+            if outcome != "nothing drawn changes":
+                problems.append(f"{field}: {outcome or 'a visible change'}")
         elif key in KNOWN:
             if outcome is None:
                 problems.append(f"{field}: works now; take {key} out of KNOWN")

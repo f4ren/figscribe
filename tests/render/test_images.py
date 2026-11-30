@@ -27,6 +27,7 @@ from figscribe.model import (
     Figure,
     FitCurve,
     FitResult,
+    FunctionPlot,
     GridLayout,
     Legend,
     LinePlot,
@@ -76,6 +77,48 @@ def _residuals_figure(ref) -> Figure:
             Axes(row=1, y=AxisSpec(label="Residual"), artists=[residuals]),
         ],
     )
+
+
+def _broken_figure(ref) -> Figure:
+    data = ErrorbarPlot(x=ref("t"), y=ref("U"), yerr=ref("dU"), linestyle="-")
+    fit = FitCurve(
+        target=data.id,
+        model=PredefinedFit(name="linear"),
+        result=FitResult(parameters={"a": 0.02, "b": 0.2}, uncertainties={}),
+    )
+    right = LinePlot(x=ref("t"), y=ref("U"), axis="right", color="C3")
+    return Figure(
+        dpi=100.0,
+        width_mm=120,
+        height_mm=90,
+        layout=GridLayout(rows=2, share_x="col", height_ratios=[3, 1]),
+        axes=[
+            Axes(
+                grid=True,
+                x=AxisSpec(breaks=[(2.2, 3.8), (6.2, 7.8)]),
+                y=AxisSpec(label="U", unit="V", breaks=[(0.45, 0.6)]),
+                y_right=AxisSpec(label="V"),
+                artists=[data, fit, right],
+            ),
+            Axes(
+                row=1,
+                x=AxisSpec(label="t", unit="s"),
+                artists=[ResidualPlot(target=fit.id)],
+            ),
+        ],
+    )
+
+
+def _extrapolated(ref, **curve) -> list:
+    """A rising line, fitted, with the curve reaching further."""
+    plot = LinePlot(x=ref("t"), y=ref("U"), marker="o", linestyle="none")
+    fit = FitCurve(
+        target=plot.id,
+        model=PredefinedFit(name="linear"),
+        result=FitResult(parameters={"a": 0.08, "b": 0.0}, uncertainties={}),
+        **curve,
+    )
+    return [plot, fit]
 
 
 def _figures(ref) -> dict[str, Figure]:
@@ -285,6 +328,137 @@ def _figures(ref) -> dict[str, Figure]:
                 )
             ],
         ),
+        # F5.4: only the left and bottom axis; the right y axis keeps its line
+        "open_frame": Figure(
+            dpi=100,
+            open_frame=True,
+            layout=GridLayout(rows=2),
+            axes=[
+                Axes(
+                    x=AxisSpec(label="t", unit="s"),
+                    y=AxisSpec(label="U", unit="V"),
+                    y_right=AxisSpec(label="T", unit="K", limits=(0.0, 2.0)),
+                    artists=[LinePlot(x=ref("t"), y=ref("U"))],
+                ),
+                Axes(
+                    row=1,
+                    x=AxisSpec(label="t", unit="s"),
+                    y=AxisSpec(label="U", unit="V"),
+                    artists=[ScatterPlot(x=ref("t"), y=ref("U"))],
+                ),
+            ],
+        ),
+        # F5.1: fixed decimals and powers of ten, with a decimal comma
+        "number_formats": Figure(
+            dpi=100,
+            width_mm=175,
+            decimal_comma=True,
+            layout=GridLayout(cols=2),
+            axes=[
+                Axes(
+                    x=AxisSpec(label="t", unit="s"),
+                    y=AxisSpec(label="U", unit="V", number_format="fixed", decimals=2),
+                    artists=[LinePlot(x=ref("t"), y=ref("U"))],
+                ),
+                Axes(
+                    col=1,
+                    x=AxisSpec(label="t", unit="s"),
+                    y=AxisSpec(
+                        label="U",
+                        unit="V",
+                        number_format="scientific",
+                        major_step=0.5,
+                    ),
+                    artists=[LinePlot(x=ref("t"), y=ref("U"))],
+                ),
+            ],
+        ),
+        # F5.6: x and y broken, a right y axis, residuals sharing x
+        "broken_axes": _broken_figure(ref),
+        # F5.2: an automatic range drawn backwards, as a spectrum is shown
+        "reversed_axis": Figure(
+            dpi=100,
+            axes=[
+                Axes(
+                    x=AxisSpec(label="Wavenumber", unit="cm$^{-1}$", inverted=True),
+                    y=AxisSpec(label="Absorbance"),
+                    artists=[LinePlot(x=ref("t"), y=ref("U"))],
+                )
+            ],
+        ),
+        # F5.10: minor grid lines half as thick, or with settings of their own;
+        # none of them crosses the break
+        "minor_grid": Figure(
+            dpi=100.0,
+            width_mm=170,
+            layout=GridLayout(cols=2),
+            axes=[
+                Axes(
+                    **labelled,
+                    grid=True,
+                    grid_which="both",
+                    artists=[LinePlot(x=ref("t"), y=ref("U"))],
+                ),
+                Axes(
+                    col=1,
+                    x=AxisSpec(label="t", breaks=[(4.2, 5.8)]),
+                    grid=True,
+                    grid_which="both",
+                    grid_color="gray",
+                    grid_minor_color="silver",
+                    grid_minor_linestyle=":",
+                    grid_minor_linewidth=0.8,
+                    artists=[LinePlot(x=ref("t"), y=ref("U"))],
+                ),
+            ],
+        ),
+        # F1.9: a curve beyond the data, and one to the typed limits across a break
+        "curve_beyond": Figure(
+            dpi=100.0,
+            width_mm=170,
+            layout=GridLayout(cols=2),
+            axes=[
+                Axes(**labelled, artists=_extrapolated(ref, curve_range=(-2.0, 18.0))),
+                Axes(
+                    col=1,
+                    x=AxisSpec(label="t", limits=(0.0, 30.0), breaks=[(14.0, 24.0)]),
+                    artists=_extrapolated(ref, curve_to_limits=True),
+                ),
+            ],
+        ),
+        # F15: a theory curve beside data, and guides alone on a log panel
+        "functions": Figure(
+            dpi=100.0,
+            width_mm=170,
+            layout=GridLayout(cols=2),
+            axes=[
+                Axes(
+                    **labelled,
+                    legend=Legend(visible=True),
+                    artists=[
+                        LinePlot(x=ref("t"), y=ref("U"), marker="o", linestyle="none"),
+                        FunctionPlot(
+                            expression="exp(-(x - m)**2 / 2.8)",
+                            parameters={"m": 5.0},
+                            label="theory",
+                        ),
+                        FunctionPlot(expression="x**2", linestyle=":", color="tab:red"),
+                    ],
+                ),
+                Axes(
+                    col=1,
+                    x=AxisSpec(label="tau", scale="log", limits=(0.1, 100.0)),
+                    y=AxisSpec(scale="log"),
+                    legend=Legend(visible=True),
+                    artists=[
+                        FunctionPlot(expression="1 / sqrt(x)", label="white"),
+                        FunctionPlot(
+                            expression="0.1 * sqrt(x)", linestyle="--", label="walk"
+                        ),
+                    ],
+                ),
+            ],
+        ),
     }
 
 
@@ -302,6 +476,13 @@ def _figures(ref) -> dict[str, Figure]:
         "residuals",
         "reduced",
         "note_background",
+        "reversed_axis",
+        "open_frame",
+        "number_formats",
+        "broken_axes",
+        "minor_grid",
+        "curve_beyond",
+        "functions",
     ],
 )
 def test_matches_baseline(name: str, ref, data, tmp_path: Path) -> None:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from itertools import pairwise
 from typing import Literal
 
 from pydantic import Field, field_validator
@@ -22,6 +23,12 @@ class AxisSpec(StrictModel):
     limits: tuple[float, float] | None = None
     """None means autoscale. Adopting the current zoom writes a fixed pair here;
     the first end may be the higher one, which turns the axis around."""
+    inverted: bool = False
+    """Draws the axis backwards, the highest value first (wavenumbers, binding
+    energies), also while the range is automatic. A range typed highest end
+    first turns the axis around as well, and this field does not undo that:
+    to turn it back, set the field to False and give the range the lower end
+    first."""
     ticks: list[float] | None = None
     """Values of the major ticks; None lets Matplotlib or `major_step` place them."""
     tick_labels: list[str] | None = None
@@ -47,6 +54,33 @@ class AxisSpec(StrictModel):
     """Shows the values with an SI prefix: "k" draws 225000 Hz as 225 and the
     unit as kHz. The data, limits, ticks and steps stay in the data's unit;
     None shows the values as they are."""
+
+    number_format: Literal["auto", "fixed", "scientific"] = "auto"
+    """How the tick numbers are written: "auto" as Matplotlib does, "fixed" with
+    `decimals` places after the decimal mark, "scientific" each as a power of
+    ten (2.5×10³) with `decimals` places in front of the ×. With a prefix, the
+    prefixed value is formatted. Typed `tick_labels` are shown as typed."""
+    decimals: int = Field(1, ge=0, le=10)
+    """Places after the decimal mark for `number_format` "fixed" and
+    "scientific"; "auto" ignores it."""
+
+    breaks: list[tuple[float, float]] = Field(default_factory=list)
+    """Stretches cut out of the axis, each (start, end) in the data's unit, in
+    rising order and apart from each other: the axis is drawn with a narrow gap
+    and break marks there, and nothing is shown within. For a measurement far
+    from the rest. Only a linear x or left y axis can be broken; panels that
+    share the axis share its breaks."""
+
+    @field_validator("breaks")
+    @classmethod
+    def _apart(cls, breaks):
+        for start, end in breaks:
+            if not start < end:
+                raise ValueError("a break needs a start below its end")
+        for (_, end), (start, _) in pairwise(breaks):
+            if not end < start:
+                raise ValueError("breaks must be in rising order and apart")
+        return breaks
 
     @field_validator("limits")
     @classmethod
@@ -119,5 +153,15 @@ class Axes(Identified):
     grid_linestyle: str | None = None
     """A Matplotlib line style for the grid lines, such as ":" or "--"; None
     keeps the style's solid line."""
+    grid_minor_color: str | None = None
+    """A color for the grid lines at the minor ticks; None keeps `grid_color`.
+    Like the two fields below, it counts when `grid_which` is "minor" or
+    "both"."""
+    grid_minor_linewidth: float | None = Field(None, gt=0.0)
+    """Width of the minor grid lines in pt; None makes them half as thick as
+    the major ones when both are shown, and keeps `grid_linewidth` when only
+    the minor ones are."""
+    grid_minor_linestyle: str | None = None
+    """A line style for the minor grid lines; None keeps `grid_linestyle`."""
     artists: list[Artist] = Field(default_factory=list)
     """The plots, fits and notes in the panel, drawn in this order."""

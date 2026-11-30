@@ -15,6 +15,8 @@ hand-write every detail of a Matplotlib figure just to fine-tune it.
 - **Your data stays yours**: an assistant sees file and column names, never
   the values, and can run entirely on your own computer.
 
+![figscribe main window with a two-panel plot and the property panel](docs/figscribe0.3.png)
+
 ## Contents
 
 - [Status](#status)
@@ -48,9 +50,11 @@ has an installer for each system, with the assistant and MCP parts included:
 
 | System | File | Notes |
 |---|---|---|
-| macOS (Apple silicon) | `figscribe-VERSION-macos-arm64.dmg` | Open it and drag figscribe to Applications. Intel Macs: use pipx, below. |
-| Windows 10/11 | `figscribe-VERSION-windows-x64-setup.exe` | Installs for you alone; no administrator needed. |
-| Linux (x86-64) | `figscribe-VERSION-linux-x86_64.AppImage` | `chmod +x` it and run it. Needs `libxcb-cursor0` (Debian, Ubuntu) or `xcb-util-cursor` (Fedora), which most desktops have. |
+| Linux (x86-64) | [figscribe-0.4.0-linux-x86_64.AppImage](https://github.com/f4ren/figscribe/releases/download/v0.4.0/figscribe-0.4.0-linux-x86_64.AppImage) | `chmod +x` it and run it. Needs `libxcb-cursor0` (Debian, Ubuntu) or `xcb-util-cursor` (Fedora), which most desktops have. |
+| macOS (Apple silicon) | [figscribe-0.4.0-macos-arm64.dmg](https://github.com/f4ren/figscribe/releases/download/v0.4.0/figscribe-0.4.0-macos-arm64.dmg) | Open it and drag figscribe to Applications. Intel Macs: use pipx, below. |
+| Windows 10/11 | [figscribe-0.4.0-windows-x64-setup.exe](https://github.com/f4ren/figscribe/releases/download/v0.4.0/figscribe-0.4.0-windows-x64-setup.exe)  | Installs for you alone; no administrator needed. |
+
+All releases: [github.com/f4ren/figscribe/releases](https://github.com/f4ren/figscribe/releases)
 
 The installers are **not signed** yet, so the system asks you once:
 
@@ -99,15 +103,17 @@ To add an extra later, install again with `--force`. To update:
 
 Start `figscribe`. The start page offers four ways in:
 
-- **Open a data file** (CSV, `.npy`, `.npz`). The import dialog detects
+- **Open a data file** (CSV, Excel, LibreOffice Calc, HDF5, `.npy`, `.npz`).
+  The import dialog detects
   delimiter, decimal comma, header and unit rows, shows a preview and suggests
-  a first plot, e.g. *U against t with error bars dU*.
+  a first plot, e.g. *U against t with error bars dU*; for HDF5 it shows the
+  file's groups and datasets to choose from.
 - **Pick a layout**: single column (85 × 60 mm), double column
   (175 × 70 mm), data with fit and residuals, two panels side by side, or a
   16:9 slide.
 - **Open an example** from the gallery: a Gaussian scan, a noisy sensor
   with its means over the raw line, an RC discharge with fit and residuals,
-  a resonance, a color map and more, twelve in all. Each is a copy in a
+  a resonance, a broken axis up to the zinc point and more, fifteen in all. Each is a copy in a
   folder you choose, with its data, ready to change.
 
 Then click anything in the figure or in the contents list to select it, and
@@ -122,6 +128,18 @@ script.
   unit rows, and of the text encoding (UTF-8, or cp1252 and Latin-1 as older
   Windows programs write them); NumPy `.npy` and `.npz` files (read without pickles, so a data
   file cannot run code).
+- Excel (`.xlsx`, `.xls`) and LibreOffice Calc (`.ods`) files as they are: one
+  sheet per data file, computed columns with the results saved in the file.
+- HDF5 (`.h5`, `.hdf5`, `.he5`, `.nxs`) files: a group with its datasets as columns, a
+  table of records, or one dataset of one or two dimensions, with the units
+  from its attributes. Values kept in other files are not followed.
+- A baseline fitted in given ranges and subtracted, values smoothed
+  (Savitzky–Golay or a moving average) and normalised to their maximum or area,
+  and peaks marked with their x; the script computes the same.
+- Columns of dates and times (ISO text such as `2026-11-01 12:30`, date cells
+  of spreadsheets, `datetime64` in NumPy and HDF5 files) give a date axis;
+  *x in: h since the start* turns them into numbers. A time zone is read as
+  written, not converted.
 - A data file is removed with the plots that draw from it, in one undo step;
   figscribe asks first and names them.
 - Each data file is recorded with its SHA-256. If it changes later,
@@ -205,6 +223,9 @@ script.
   live, as you edit.
 - *Help > About figscribe* names the versions of figscribe, Python,
   Matplotlib and Qt, for a bug report.
+- *Help > Check for Updates…* (or `figscribe check-update`) asks GitHub whether
+  there is a newer release, only when you ask. Nothing about you or your figures
+  is sent, and nothing is downloaded or installed by itself.
 
 **Export**
 - PDF, SVG, EPS, PNG and TIFF (LZW compressed, as journals ask) at the exact size,
@@ -216,8 +237,9 @@ script.
 ## The generated code
 
 *File > Export Python Script…* (or `figscribe script PROJECT.figscribe -o
-plot.py`) writes a script that needs only NumPy, Matplotlib and, for fits and
-for fewer points drawn, SciPy. It is written the way a person would write it:
+plot.py`) writes a script that needs only NumPy, Matplotlib, for fits and for
+fewer points drawn SciPy, for spreadsheets python-calamine and for HDF5 files
+h5py. It is written the way a person would write it:
 no figscribe helpers, named variables, comments where they help. From the
 example project's script (shortened):
 
@@ -380,8 +402,7 @@ Design decisions and their reasons are recorded in
 
 ## Scope
 
-Planned beyond what exists: HDF5 import, several files as one series,
-number formats and inverted axes, a second x axis on top, more fit models and
+Planned beyond what exists: several files as one series, a second x axis on top, more fit models and
 a confidence band, step plots and bar charts, style templates for journals,
 snapping and alignment guides, signed installers.
 

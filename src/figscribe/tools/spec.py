@@ -73,6 +73,19 @@ _FIT_FIELDS = {
         "description": "[lower, upper] of x: only the points within are fitted; "
         "omitted fits all",
     },
+    "curve_range": {
+        "type": ["array", "null"],
+        "items": {"type": "number"},
+        "minItems": 2,
+        "maxItems": 2,
+        "description": "[lower, upper] of x the curve is drawn over, which may "
+        "reach beyond the data to extrapolate; omitted follows the data",
+    },
+    "curve_to_limits": {
+        "type": "boolean",
+        "description": "Draw the curve across the range typed on the x axis "
+        "(x.limits); without one it has no effect",
+    },
     "bounds": {
         "type": "object",
         "additionalProperties": {
@@ -128,7 +141,8 @@ TOOLS: list[ToolSpec] = [
     ),
     ToolSpec(
         "get_python_script",
-        "Return the standalone Python script (NumPy, Matplotlib, SciPy for fits) "
+        "Return the standalone Python script (NumPy, Matplotlib, SciPy for fits, "
+        "python-calamine for spreadsheets, h5py for HDF5 files) "
         "that draws the shown figure exactly as figscribe does. Give it to the "
         "user when they ask for the code, or read it to explain how the figure "
         "is made.",
@@ -142,8 +156,12 @@ TOOLS: list[ToolSpec] = [
         '["x", "limits"], value [0, 10]). A plot\'s x_conversion or '
         "y_conversion (a factor, e.g. 1/3600 for hours, from_start to count "
         "from the first value, and a unit) and its x_range (in the units shown) "
-        "keep its axis, marks and fits in step. One undo step. For more than "
-        "one change, prefer apply_changes.",
+        "keep its axis, marks and fits in step. Columns in a source's "
+        "time_columns are dates: on an axis showing them unconverted, limits, "
+        "ticks, x_range and places of lines and notes are days since "
+        "1970-01-01, and there is no fit; a conversion counts from the first "
+        "time, in s times its factor. One undo step. For more than one change, "
+        "prefer apply_changes.",
         {
             "type": "object",
             "properties": {

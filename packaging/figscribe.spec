@@ -18,8 +18,29 @@ analysis = Analysis(  # noqa: F821
     # everything in it come with them, in `licenses`.
     datas=collect_data_files("figscribe")
     + [(os.environ["FIGSCRIBE_LICENSES"], "licenses")],
-    excludes=["tkinter", "pytest"],
+    # GNU readline, which Python's module of that name loads on Linux, is under
+    # the GPL; no part of figscribe reads lines from a terminal.
+    excludes=["tkinter", "pytest", "readline"],
 )
+# Copyleft libraries that PyInstaller finds on the build machine, for Pillow to
+# load at run time (its text layout, which figscribe does not use: Matplotlib
+# sets the text). Left out; smoke.py checks that neither is in the program.
+LEFT_OUT = ("libfribidi", "fribidi", "libimagequant", "libreadline", "libhistory")
+analysis.binaries = [
+    entry
+    for entry in analysis.binaries
+    if not Path(entry[0]).name.lower().startswith(LEFT_OUT)
+]
+
+if sys.platform.startswith("linux"):
+    # The notices name what comes from the build machine too (decision 0084).
+    sys.path.insert(0, str(root / "packaging"))
+    import notices
+
+    notices.add_system_libraries(
+        Path(os.environ["FIGSCRIBE_LICENSES"]), analysis.binaries
+    )
+
 archive = PYZ(analysis.pure)  # noqa: F821
 
 
@@ -62,5 +83,16 @@ if sys.platform == "darwin":
             "CFBundleVersion": figscribe.__version__,
             "NSHighResolutionCapable": True,
             "LSApplicationCategoryType": "public.app-category.graphics-design",
+            # Finder offers figscribe for a project and opens it on a double click
+            # (the program gets the file as an event, see gui/app.py).
+            "CFBundleDocumentTypes": [
+                {
+                    "CFBundleTypeName": "figscribe project",
+                    "CFBundleTypeExtensions": ["figscribe"],
+                    "CFBundleTypeRole": "Editor",
+                    "LSHandlerRank": "Owner",
+                    "CFBundleTypeIconFile": "figscribe.icns",
+                }
+            ],
         },
     )

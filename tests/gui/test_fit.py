@@ -4,14 +4,16 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import matplotlib.colors
 import pytest
 from PySide6.QtWidgets import QDialogButtonBox, QLabel
 
 from figscribe.commands import InsertItem, SetField
-from figscribe.fit import FitError, add_fit, parameter_names, refit
+from figscribe.fit import FitError, add_fit, parameter_names, refit, update_fit
 from figscribe.gui import Document, MainWindow
 from figscribe.gui.app import create_window
 from figscribe.gui.fitdialog import FitDialog
+from figscribe.gui.outline import COLOR_ROLE
 from figscribe.gui.properties import PropertyPanel
 from figscribe.io.refresh import use_new_version
 from figscribe.model import (
@@ -22,6 +24,8 @@ from figscribe.model import (
     PredefinedFit,
     ResidualPlot,
 )
+
+from .legible import readable  # noqa: E402
 
 
 @pytest.fixture
@@ -189,7 +193,8 @@ def window(qtbot, example: Path) -> MainWindow:
 
 def test_fit_adds_curve_and_residuals_in_one_step(window: MainWindow) -> None:
     def accept(dialog: FitDialog) -> bool:
-        dialog.residuals.setChecked(True)
+        dialog.residuals.click()
+        assert dialog.residuals.isChecked()
         return True
 
     window.run_dialog = accept
@@ -344,6 +349,137 @@ def test_a_fit_range_is_shown_when_the_fit_is_changed(
     assert (dialog.range_low.text(), dialog.range_high.text()) == ("3", "7")
     assert dialog.extend.isChecked()
     assert dialog.fit().fit_range == (3.0, 7.0)
+
+
+def test_the_curve_range_is_typed_in_the_dialog(dialog: FitDialog) -> None:
+    assert dialog.fit().curve_range is None
+    assert not dialog.to_limits.isEnabled()  # the x axis has no typed range
+    assert "typed" in dialog.to_limits.toolTip()
+    dialog.curve_low.setText("0")
+    dialog.curve_low.editingFinished.emit()
+    assert "both ends" in dialog.error.text() and not _ok(dialog)
+    dialog.curve_high.setText("15")
+    dialog.curve_high.editingFinished.emit()
+    assert _ok(dialog) and dialog.fit().curve_range == (0.0, 15.0)
+    assert not dialog.extend.isEnabled()  # the typed ends say where
+    dialog.curve_low.setText("20")
+    dialog.curve_low.editingFinished.emit()
+    assert "lower end" in dialog.error.text() and not _ok(dialog)
+
+
+def test_the_curve_can_go_to_the_typed_axis_limits(qtbot, document: Document) -> None:
+    dialog = FitDialog(_data(document), document.data, x_limits=(-2.0, 14.0))
+    qtbot.addWidget(dialog)
+    assert dialog.to_limits.isEnabled() and "-2 to 14" in dialog.to_limits.toolTip()
+    dialog.to_limits.click()
+    assert dialog.fit().curve_to_limits
+    assert not dialog.curve_low.isEnabled() and not dialog.extend.isEnabled()
+    dialog.to_limits.click()
+    assert dialog.curve_low.isEnabled() and not dialog.fit().curve_to_limits
+
+
+def test_the_curve_range_is_shown_when_the_fit_is_changed(
+    qtbot, document: Document
+) -> None:
+    fit = FitCurve(
+        target=_data(document).id,
+        model=PredefinedFit(name="gaussian"),
+        curve_range=(0.0, 15.0),
+        curve_to_limits=True,
+    )
+    document.push(add_fit(document.project, fit))
+    document.push(refit(document.project, fit.id, document.data))
+    dialog = FitDialog(_data(document), document.data, fit=fit)
+    qtbot.addWidget(dialog)
+    assert (dialog.curve_low.text(), dialog.curve_high.text()) == ("0", "15")
+    # Kept ticked, though no limits are typed now: it is the user's setting.
+    assert dialog.to_limits.isChecked() and dialog.to_limits.isEnabled()
+    assert dialog.curve_low.isEnabled()  # the range serves meanwhile
+    changed = dialog.fit()
+    assert (changed.curve_range, changed.curve_to_limits) == ((0.0, 15.0), True)
+
+
+def test_the_fit_dialog_knows_the_typed_x_range(window: MainWindow) -> None:
+    document = window.document
+    document.push(SetField(document.figure.axes[0].id, ("x", "limits"), (-2.0, 14.0)))
+    seen = []
+
+    def run(dialog: FitDialog) -> bool:
+        seen.append(dialog.to_limits.isEnabled())
+        return False
+
+    window.run_dialog = run
+    window.add_fit()
+    assert seen == [True]
+
+
+@pytest.mark.parametrize("name", ["fit_range", "curve_range"])
+def test_an_untouched_range_is_kept_exactly(
+    qtbot, document: Document, name: str
+) -> None:
+    """The dialog shows six digits; OK must not write the rounded ends back."""
+    ends = (2.123456789, 8.000000012)
+    fit = FitCurve(
+        target=_data(document).id,
+        model=PredefinedFit(name="gaussian"),
+        **{name: ends},
+    )
+    document.push(add_fit(document.project, fit))
+    document.push(refit(document.project, fit.id, document.data))
+    dialog = FitDialog(_data(document), document.data, fit=fit)
+    qtbot.addWidget(dialog)
+    dialog.label.setText("another name")
+    assert getattr(dialog.fit(), name) == ends
+    low = dialog.range_low if name == "fit_range" else dialog.curve_low
+    low.setText("3")
+    low.editingFinished.emit()
+    assert getattr(dialog.fit(), name) == (3.0, ends[1])
+
+
+def test_ends_that_look_alike_when_rounded_are_no_error(
+    qtbot, document: Document
+) -> None:
+    ends = (10000000.5, 10000001.5)
+    fit = FitCurve(
+        target=_data(document).id,
+        model=PredefinedFit(name="gaussian"),
+        curve_range=ends,
+    )
+    document.push(add_fit(document.project, fit))
+    document.push(refit(document.project, fit.id, document.data))
+    dialog = FitDialog(_data(document), document.data, fit=fit)
+    qtbot.addWidget(dialog)
+    assert _ok(dialog) and dialog.fit().curve_range == ends
+
+
+def test_untouched_start_values_and_bounds_are_kept_exactly(
+    qtbot, document: Document
+) -> None:
+    """Shown with six digits; OK must not write the rounded values back, which
+    for a held value changes the result."""
+    fit = FitCurve(
+        target=_data(document).id,
+        model=PredefinedFit(name="gaussian"),
+        initial_values={"a": 1.0, "mu": 5.000000123, "sigma": 1.2, "c": 0.0123456789},
+        fixed=["c"],
+        parameter_bounds={"sigma": (0.100000009, 5.00000001)},
+    )
+    document.push(add_fit(document.project, fit))
+    document.push(refit(document.project, fit.id, document.data))
+    before = document.figure.axes[0].artists[1]
+    dialog = FitDialog(_data(document), document.data, fit=before)
+    qtbot.addWidget(dialog)
+    dialog.label.setText("another name")
+    changed = dialog.fit()
+    assert changed.initial_values == before.initial_values
+    assert changed.parameter_bounds == before.parameter_bounds
+    steps = update_fit(document.project, fit.id, changed).steps
+    assert [step.path for step in steps] == [("label",)]
+    # A value that is typed over counts as typed.
+    dialog.start["mu"].setText("4.5")
+    dialog.start["mu"].setModified(True)
+    dialog.start["mu"].editingFinished.emit()
+    assert dialog.fit().initial_values["mu"] == 4.5
 
 
 # --- left-out points and outliers ---------------------------------------------------
@@ -573,3 +709,46 @@ def test_an_exponential_on_data_that_only_falls_still_gives_a_result(qtbot) -> N
     assert result is not None
     unknown = any(not np.isfinite(e) for e in result.uncertainties.values())
     assert unknown == ("uncertaint" in widget.error.text())
+
+
+def test_every_model_can_be_read_chosen_or_with_the_focus(
+    qtbot, themed, document: Document
+) -> None:
+    """The first tile is the dialog's default button, and so is the one with
+    the focus; a rule for default buttons turned their text white, on the
+    tile's pale blue or white ground."""
+    dialog = FitDialog(_data(document), document.data)
+    qtbot.addWidget(dialog)
+    dialog.show()
+    dialog.activateWindow()
+    qtbot.waitActive(dialog)
+    tiles = dialog.models.buttons()
+    for tile in tiles:
+        tile.setFocus()
+        qtbot.waitUntil(tile.hasFocus)
+        assert tile.isDefault()  # the premise: focus makes a button default
+        for other in tiles:
+            assert readable(other) >= 4.5, (tile.text(), other.text())
+
+
+def test_the_contents_colors_skip_a_fit_that_is_not_drawn(
+    window: MainWindow,
+) -> None:
+    from figscribe.model import ColumnRef, LinePlot
+
+    document = window.document
+    data = _data(document)
+    fit = FitCurve(target=data.id, model=PredefinedFit(name="linear"))
+    document.push(add_fit(document.project, fit))  # never run: not drawn
+    source = data.y.source
+    line = LinePlot(
+        x=ColumnRef(source=source, column="t"),
+        y=ColumnRef(source=source, column="U"),
+    )
+    axes = document.figure.axes[0]
+    document.push(InsertItem(axes.id, "artists", line))
+    item = window.outline.item_for(line.id)
+    shown = item.data(0, COLOR_ROLE)
+    assert shown.lower() == matplotlib.colors.to_hex(
+        window.preview.drawn_color(line.id)
+    )

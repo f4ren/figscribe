@@ -92,6 +92,59 @@ class Reduction(StrictModel):
     The error counts only the measured rows."""
 
 
+class Smoothing(StrictModel):
+    """The y values smoothed over their neighbours in the file's order (decision
+    0083); fits use the smoothed values. The data file stays as it is."""
+
+    method: Literal["savgol", "moving"] = "savgol"
+    """"savgol", a Savitzky–Golay filter, which keeps the height and width of
+    peaks better, or "moving", the average of the window."""
+    window: int = Field(11, ge=3)
+    """Points in the window, an odd number; the data should be evenly spaced."""
+    order: int = Field(3, ge=0, le=9)
+    """Order of the polynomial of "savgol", below the window; not used by
+    "moving"."""
+
+    @model_validator(mode="after")
+    def _window_fits(self) -> Smoothing:
+        if self.window % 2 == 0:
+            raise ValueError("the window needs an odd number of points")
+        if self.method == "savgol" and self.order >= self.window:
+            raise ValueError("the order must be below the number of points")
+        return self
+
+
+class Baseline(StrictModel):
+    """A curve fitted to the y values and subtracted from them, before smoothing
+    and normalising (decision 0083); fits use what is left. y errors stay."""
+
+    shape: Literal["constant", "linear", "polynomial"] = "linear"
+    """The curve: a constant, a straight line, or a polynomial of `degree`."""
+    degree: int = Field(2, ge=2, le=9)
+    """Degree of the polynomial; not used by the other shapes."""
+    ranges: list[Range] = Field(default_factory=list)
+    """(lower, upper) x ranges in the shown unit that the curve is fitted to,
+    stretches without peaks; empty fits every point."""
+
+
+class Peaks(StrictModel):
+    """Mark the peaks of the values the plot shows, found by
+    scipy.signal.find_peaks (decision 0083); the values stay as they are."""
+
+    prominence: float | None = Field(None, gt=0.0)
+    """How far a peak must stand out from its surroundings, in the y unit
+    shown; None takes a tenth of the span of the values."""
+    distance: int = Field(1, ge=1)
+    """The points two peaks must at least be apart; of two closer ones the
+    lower is not marked."""
+    dips: bool = False
+    """Mark the dips instead, as in a transmission spectrum."""
+    labels: bool = True
+    """Write each peak's x beside it; off marks them with a triangle."""
+    decimals: int | None = Field(None, ge=0, le=10)
+    """Decimals of the written x; None writes four significant digits."""
+
+
 class ArtistBase(Identified):
     label: str | None = None
     """Legend entry; None means the artist is not listed."""
@@ -143,9 +196,19 @@ class LinePlot(ArtistBase):
     x_range: Range | None = None
     """(lower, upper) of the shown x values: only the rows within it, both ends
     included, are drawn, fitted and counted; None uses every row."""
+    baseline: Baseline | None = None
+    """A baseline subtracted from the y values; None leaves them."""
+    smoothing: Smoothing | None = None
+    """The y values smoothed; None draws them as they are. Fits use them."""
+    normalize: Literal["max", "area"] | None = None
+    """The y values divided by their maximum ("max") or by the area under the
+    points ("area"), after smoothing; y errors alike. None draws them as they
+    are. Fits use the normalised values."""
     reduction: Reduction | None = None
     """Draw fewer points: groups of rows averaged or thinned; None draws every
     row. Fits use the reduced points."""
+    peaks: Peaks | None = None
+    """Mark the peaks of the values shown; None marks none."""
 
 
 class ScatterPlot(ArtistBase):
@@ -181,9 +244,19 @@ class ScatterPlot(ArtistBase):
     x_range: Range | None = None
     """(lower, upper) of the shown x values: only the rows within it, both ends
     included, are drawn, fitted and counted; None uses every row."""
+    baseline: Baseline | None = None
+    """A baseline subtracted from the y values; None leaves them."""
+    smoothing: Smoothing | None = None
+    """The y values smoothed; None draws them as they are. Fits use them."""
+    normalize: Literal["max", "area"] | None = None
+    """The y values divided by their maximum ("max") or by the area under the
+    points ("area"), after smoothing; y errors alike. None draws them as they
+    are. Fits use the normalised values."""
     reduction: Reduction | None = None
     """Draw fewer points: groups of rows averaged or thinned; None draws every
     row. Fits use the reduced points."""
+    peaks: Peaks | None = None
+    """Mark the peaks of the values shown; None marks none."""
 
 
 class ErrorBand(StrictModel):
@@ -246,9 +319,19 @@ class ErrorbarPlot(ArtistBase):
     x_range: Range | None = None
     """(lower, upper) of the shown x values: only the rows within it, both ends
     included, are drawn, fitted and counted; None uses every row."""
+    baseline: Baseline | None = None
+    """A baseline subtracted from the y values; None leaves them."""
+    smoothing: Smoothing | None = None
+    """The y values smoothed; None draws them as they are. Fits use them."""
+    normalize: Literal["max", "area"] | None = None
+    """The y values divided by their maximum ("max") or by the area under the
+    points ("area"), after smoothing; y errors alike. None draws them as they
+    are. Fits use the normalised values."""
     reduction: Reduction | None = None
     """Draw fewer points: groups of rows averaged or thinned; None draws every
     row. Fits use the reduced points."""
+    peaks: Peaks | None = None
+    """Mark the peaks of the values shown; None marks none."""
 
 
 class Histogram(ArtistBase):
@@ -433,6 +516,25 @@ class FitCurve(ArtistBase):
     outside_as_left_out: bool = False
     """Draw the plot's points outside the fit range like its left-out points;
     they are not left out of the plot."""
+    curve_range: tuple[float, float] | None = None
+    """(lower, upper) of x the curve is drawn over, which may reach beyond the
+    data to extrapolate, in the units the plot shows; None leaves the ends to
+    the data, as `extend_curve` says. The fit itself is not changed."""
+    curve_to_limits: bool = False
+    """Draw the curve across the range typed on the x axis, instead of over
+    `curve_range` or the data. It waits for a typed range: with an automatic
+    one the curve would move the limit it is to reach."""
+    mark_extrapolated: bool = True
+    """Draw the curve differently where it leaves the data, which only ends
+    given to it make it do: no points back it there. The three fields below say
+    how."""
+    extrapolated_linestyle: str = "--"
+    """The line style beyond the data: "-", "--", "-." or ":"."""
+    extrapolated_color: Color | None = None
+    """A Matplotlib color for the curve beyond the data; None keeps the
+    curve's."""
+    extrapolated_linewidth: float | None = Field(None, gt=0.0)
+    """Line width beyond the data in pt; None keeps the curve's."""
     result: FitResult | None = None
     """The outcome of the last fit; None before the first."""
     color: Color | None = None
@@ -448,6 +550,67 @@ class FitCurve(ArtistBase):
         if fit_range is not None and not fit_range[0] < fit_range[1]:
             raise ValueError("the lower end of the fit range is not below the upper")
         return fit_range
+
+    @field_validator("curve_range")
+    @classmethod
+    def _curve_ordered(cls, curve_range):
+        if curve_range is not None and not curve_range[0] < curve_range[1]:
+            raise ValueError("the lower end of the curve is not below the upper")
+        return curve_range
+
+    def given_ends(
+        self, x_limits: tuple[float, float] | None
+    ) -> tuple[float, float] | None:
+        """The ends the user gave the curve, where `x_limits` is the range typed
+        on its x axis, lowest first; None where the data give them."""
+        if self.curve_to_limits and x_limits is not None:
+            return x_limits
+        return self.curve_range
+
+    def drawn_result(self) -> FitResult | None:
+        """The result to draw: none before a fit, nor one that did not converge.
+        Its parameters are only where the fit started, and curve_fit stops there
+        with an error, so the script could not run it."""
+        return self.result if self.result and self.result.converged else None
+
+    def looks_alike_beyond(self) -> bool:
+        """Whether the part beyond the data would be drawn as the rest."""
+        return (
+            self.extrapolated_linestyle == self.linestyle
+            and self.extrapolated_color in (None, self.color)
+            and self.extrapolated_linewidth in (None, self.linewidth)
+        )
+
+    def extrapolated_look(
+        self, ends: tuple[float, float], data_ends: tuple[float, float] | None
+    ) -> dict[str, object] | None:
+        """How the parts beyond the data are drawn, for a curve from and to
+        `ends` over data from and to `data_ends`: "linestyle", "color" (None:
+        the curve's) and "linewidth". None where the whole curve is drawn
+        alike. With the data not known (None), as if the curve left them."""
+        if not self.mark_extrapolated or self.looks_alike_beyond():
+            return None
+        if data_ends is not None:
+            if data_ends[0] <= ends[0] and ends[1] <= data_ends[1]:
+                return None
+        return {
+            "linestyle": self.extrapolated_linestyle,
+            "color": self.extrapolated_color,
+            "linewidth": self.extrapolated_linewidth or self.linewidth,
+        }
+
+    def curve_ends(
+        self, low: float, high: float, x_limits: tuple[float, float] | None
+    ) -> tuple[float, float] | None:
+        """From where to where the curve is drawn for data from `low` to `high`;
+        None if nowhere."""
+        if (given := self.given_ends(x_limits)) is not None:
+            return given
+        if self.fit_range is not None and not self.extend_curve:
+            low, high = max(self.fit_range[0], low), min(self.fit_range[1], high)
+            if not low < high:
+                return None
+        return low, high
 
     @field_validator("parameter_bounds")
     @classmethod
@@ -553,6 +716,35 @@ class ShadedSpan(ArtistBase):
         return self
 
 
+class FunctionPlot(ArtistBase):
+    """A function of x drawn from its formula: a theory curve to compare with
+    the data, a guide to the eye. It is not fitted; *Fit…* with an own formula
+    does that. It moves no axis limits of a panel that shows data."""
+
+    kind: Literal["function"] = "function"
+    expression: str = Field(min_length=1)
+    """A formula in x as an own fit formula, such as "a * exp(-x / tau)", in
+    the numbers the axes show: a unit change does not change it."""
+    parameters: dict[str, float] = Field(default_factory=dict)
+    """The value of every other name in the formula; one without is 1."""
+    curve_range: tuple[float, float] | None = None
+    """(lower, upper) of x it is drawn over; None takes the x range typed on
+    the axis, or else the x range of the data."""
+    color: Color = "black"
+    """A Matplotlib color; it takes none of the color cycle."""
+    linestyle: str = "-"
+    """"-", "--", "-." or ":"."""
+    linewidth: float = Field(1.5, gt=0.0)
+    """Line width in pt."""
+
+    @field_validator("curve_range")
+    @classmethod
+    def _curve_ordered(cls, curve_range):
+        if curve_range is not None and not curve_range[0] < curve_range[1]:
+            raise ValueError("the lower end of the curve is not below the upper")
+        return curve_range
+
+
 Artist = Annotated[
     LinePlot
     | ScatterPlot
@@ -565,6 +757,7 @@ Artist = Annotated[
     | ResidualPlot
     | Annotation
     | ReferenceLine
-    | ShadedSpan,
+    | ShadedSpan
+    | FunctionPlot,
     Field(discriminator="kind"),
 ]

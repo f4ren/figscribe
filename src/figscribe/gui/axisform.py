@@ -10,25 +10,41 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
-from typing import TYPE_CHECKING, Any
+from itertools import pairwise
+from typing import TYPE_CHECKING, Any, NamedTuple
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
+    QBoxLayout,
+    QCheckBox,
     QComboBox,
     QFormLayout,
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QPushButton,
     QSpinBox,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
 
-from figscribe.commands import CommandError, Macro, SetField
+from figscribe.commands import CommandError, Macro, SetField, set_breaks
+from figscribe.gui.breaks import current_breaks, panel_index, proposed_break
+from figscribe.gui.dates import axis_on_dates, date_label, date_number
 from figscribe.gui.numbers import number, numbers
 from figscribe.gui.widgets import label
 from figscribe.model import AxisSpec
+from figscribe.model.breaks import breaks_blocked
+from figscribe.model.sharing import typed_ticks
 from figscribe.render.labels import unit_shown
-from figscribe.render.ticks import PREFIXES, too_many_ticks
+from figscribe.render.ticks import (
+    PREFIXES,
+    as_drawn,
+    counted_interval,
+    reversed_axis,
+    too_many_ticks,
+)
 
 if TYPE_CHECKING:
     from figscribe.gui.properties import PropertyPanel
@@ -41,6 +57,11 @@ MAJOR_MODES = [
     ("at these values", "values"),
 ]
 MINOR_MODES = [("none", "off"), ("automatically", "on"), ("between majors:", "count")]
+NUMBER_FORMATS = [
+    ("automatic", "auto"),
+    ("fixed decimals", "fixed"),
+    ("scientific", "scientific"),
+]
 SUPERSCRIPTS = str.maketrans("-0123456789", "⁻⁰¹²³⁴⁵⁶⁷⁸⁹")
 
 TIPS = {
@@ -52,7 +73,19 @@ TIPS = {
     "scale": "How values are spaced along the axis.",
     "range": "Leave empty for an automatic range; the grey numbers show the "
     "current one.",
+    "breaks": "Cuts a stretch out of the axis, with a narrow gap and break marks: "
+    "for a measurement far from the rest. Nothing is shown within a break, and "
+    "no line is drawn across it. Linear x and left y axes only; panels that "
+    "share the axis are broken alike.",
+    "reverse": "Draws the axis backwards, the highest value first, as wavenumbers "
+    "and binding energies are shown; also while the range is automatic. A range "
+    "typed with the higher end first does the same.",
     "linthresh": "Around zero, a symmetric log axis is linear within ± this value.",
+    "number_format": "How the numbers are written: as Matplotlib chooses, with "
+    "a fixed number of decimals, or each as a power of ten (2.5×10³). For a "
+    "decimal comma, see the figure's settings.",
+    "decimals": "Places after the decimal mark; for scientific numbers, those "
+    "in front of the ×.",
     "major": "Where the numbered ticks go.",
     "labels": "Text for each tick value, separated by commas; empty for numbers.",
     "minor": "Unnumbered ticks between the numbered ones.",
@@ -71,7 +104,7 @@ def major_mode(spec: AxisSpec) -> str:
     return "step" if spec.major_step is not None else "auto"
 
 
-def axis_settings(spec: AxisSpec) -> list[tuple[str, str]]:
+def axis_settings(spec: AxisSpec, field: str = "x") -> list[tuple[str, str]]:
     """(section, caption) of each row the axis form shows for `spec`, in
     order, for finding them without the form open."""
     mode = major_mode(spec)
@@ -83,9 +116,15 @@ def axis_settings(spec: AxisSpec) -> list[tuple[str, str]]:
         ("Label", "Label distance (pt)"),
         ("Scale", "Type"),
         ("Scale", "From"),
+        ("Scale", "Direction"),
     ]
+    if field != "y_right":  # the right y axis cannot be broken
+        rows.append(("Scale", "Breaks"))
     if spec.scale == "symlog":
         rows.append(("Scale", "Linear within ±"))
+    rows.append(("Scale", "Number format"))
+    if spec.number_format != "auto":
+        rows.append(("Scale", "Decimals"))
     rows += [("Scale", "Number size (pt)"), ("Ticks", "Major ticks")]
     if mode != "auto":
         rows.append(("Ticks", "Distance" if mode == "step" else "Values"))
@@ -93,6 +132,13 @@ def axis_settings(spec: AxisSpec) -> list[tuple[str, str]]:
         rows.append(("Ticks", "Tick labels"))
     rows.append(("Ticks", "Minor ticks"))
     return rows
+
+
+class BreakRow(NamedTuple):
+    widget: QWidget
+    start: QLineEdit
+    end: QLineEdit
+    remove: QToolButton
 
 
 class AxisForm:
@@ -144,6 +190,7 @@ class AxisForm:
         row = QWidget()
         line = QHBoxLayout(row)
         line.setContentsMargins(0, 0, 0, 0)
+        self._range_layout = line
         self.low = QLineEdit()
         self.high = QLineEdit()
         line.addWidget(self.low, 1)
@@ -152,10 +199,42 @@ class AxisForm:
         self._add(form, "From", row, "range")
         self.low.editingFinished.connect(self._set_range)
         self.high.editingFinished.connect(self._set_range)
+        self.reverse = QCheckBox("Highest value first")
+        self._add(form, "Direction", self.reverse, "reverse")
+        self.reverse.clicked.connect(self._set_reversed)
+        self.break_rows: list[BreakRow] = []
+        self._typing = False
+        """Whether an empty row waits for a break to be typed."""
+        holder = QWidget()
+        stack = QVBoxLayout(holder)
+        stack.setContentsMargins(0, 0, 0, 0)
+        stack.setSpacing(6)
+        self._break_stack = QVBoxLayout()
+        self._break_stack.setSpacing(6)
+        stack.addLayout(self._break_stack)
+        # One line: a wrapped label would squeeze the fields above it.
+        self.break_hint = label("Type the ends of the cut.", "caption")
+        stack.addWidget(self.break_hint)
+        self.add_break = QPushButton("Add a break")
+        self.add_break.clicked.connect(self._add_break)
+        stack.addWidget(self.add_break, 0, Qt.AlignmentFlag.AlignLeft)
+        self._add(form, "Breaks", holder, "breaks")
+        self.breaks_holder = holder
         self.linthresh = self._line(form, "Linear within ±", "linthresh")
         self.linthresh.editingFinished.connect(
             lambda: self._number("symlog_linthresh", self.linthresh, shown=True)
         )
+        self.number_format = self._combo(
+            form, "Number format", "number_format", NUMBER_FORMATS
+        )
+        self.number_format.activated.connect(
+            lambda i: self._set(number_format=self.number_format.itemData(i))
+        )
+        self.decimals = QSpinBox()
+        self.decimals.setRange(0, 10)
+        self.decimals.setKeyboardTracking(False)  # one change, not one per digit
+        self._add(form, "Decimals", self.decimals, "decimals")
+        self.decimals.valueChanged.connect(lambda n: self._set(decimals=n))
         self.tick_size = self._line(form, "Number size (pt)", "tick_size", "default")
         self.tick_size.editingFinished.connect(
             lambda: self._number("tick_size", self.tick_size)
@@ -191,6 +270,17 @@ class AxisForm:
     def show(self, spec: AxisSpec) -> None:
         """Show `spec`; called again after every change of the model."""
         self.spec = spec
+        self.dated = axis_on_dates(
+            self.panel.document.project, self.axes_id, self.field
+        )
+        """Whether the axis shows dates: its places are typed as such, and what
+        is for numbers is hidden."""
+        step = self.major.findData("step")
+        if self.dated and step >= 0:
+            self.major.removeItem(step)
+        elif not self.dated and step < 0:
+            text, value = next(m for m in MAJOR_MODES if m[1] == "step")
+            self.major.insertItem(1, text, value)
         widgets = [
             self.label,
             self.unit,
@@ -198,6 +288,7 @@ class AxisForm:
             self.scale,
             self.low,
             self.high,
+            self.reverse,
             self.linthresh,
             self.major,
             self.major_value,
@@ -207,6 +298,8 @@ class AxisForm:
             self.labelpad,
             self.label_size,
             self.tick_size,
+            self.number_format,
+            self.decimals,
         ]
         for widget in widgets:
             widget.blockSignals(True)
@@ -238,10 +331,28 @@ class AxisForm:
             self.high.clear()
         self.low.setPlaceholderText(self._shown(now[0]) if now else "automatic")
         self.high.setPlaceholderText(self._shown(now[1]) if now else "automatic")
-        self._visible(self.linthresh, spec.scale == "symlog")
+        self.reverse.setChecked(reversed_axis(spec))
+        self._show_breaks()
+        self._visible(self.linthresh, spec.scale == "symlog" and not self.dated)
         _text(self.linthresh, self._shown(spec.symlog_linthresh))
+        self._show_number_format(spec)
+        # A date and time needs a line of its own.
+        direction = QBoxLayout.Direction.TopToBottom
+        if not self.dated:
+            direction = QBoxLayout.Direction.LeftToRight
+        self._range_layout.setDirection(direction)
+        for widget in (self.prefix, self.number_format):
+            self._visible(widget, not self.dated)
+        # A scale or breaks left from before the dates stay, to be taken off.
+        self._visible(self.scale, not self.dated or spec.scale != "linear")
+        cut = self.field != "y_right" and (not self.dated or bool(spec.breaks))
+        self._visible(self.breaks_holder, cut)
+        if self.dated:
+            self._visible(self.decimals, False)
 
         mode = major_mode(spec)
+        if self.dated and mode == "step":
+            mode = "auto"
         self.major.setCurrentIndex(self.major.findData(mode))
         self._visible(self.major_value, mode != "auto")
         self._visible(self.tick_labels, mode == "values")
@@ -278,6 +389,72 @@ class AxisForm:
         _text(self.label_size, _number_text(spec.label_size))
         _text(self.tick_size, _number_text(spec.tick_size))
 
+    def _show_number_format(self, spec: AxisSpec) -> None:
+        self.number_format.setCurrentIndex(
+            self.number_format.findData(spec.number_format)
+        )
+        self.decimals.setValue(spec.decimals)
+        self._visible(self.decimals, spec.number_format != "auto")
+        typed = spec.tick_labels is not None  # they are shown as typed
+        for name, widget in (
+            ("number_format", self.number_format),
+            ("decimals", self.decimals),
+        ):
+            reason = "No effect while tick labels are typed. " if typed else ""
+            caption = self._forms[widget].labelForField(widget)
+            for part in (caption, widget):
+                part.setEnabled(not typed)
+                part.setToolTip(reason + TIPS[name])
+
+    def _show_breaks(self) -> None:
+        document = self.panel.document
+        index = panel_index(document, self.axes_id)
+        self._visible(self.breaks_holder, self.field != "y_right")
+        if index is None or self.field == "y_right":
+            return
+        breaks = current_breaks(document, self.axes_id, self.field)
+        if len(breaks) + self._typing != len(self.break_rows):
+            for row in self.break_rows:
+                # Hiding a focused field finishes its editing: not any more.
+                row.start.blockSignals(True)
+                row.end.blockSignals(True)
+                row.widget.hide()
+                row.widget.deleteLater()
+            count = len(breaks) + self._typing
+            self.break_rows = [self._break_row(i) for i in range(count)]
+        for row, (start, end) in zip(self.break_rows, breaks, strict=False):
+            _text(row.start, self._shown(start))
+            _text(row.end, self._shown(end))
+        self.break_hint.setVisible(self._typing)
+        why = breaks_blocked(document.figure, index, self.field)
+        tip = TIPS["breaks"] if why is None else f"{why[0].upper()}{why[1:]}."
+        self.add_break.setEnabled(why is None)
+        self.add_break.setToolTip(tip)
+        for row in self.break_rows:
+            row.start.setEnabled(why is None)
+            row.end.setEnabled(why is None)
+
+    def _break_row(self, number: int) -> BreakRow:
+        widget = QWidget()
+        line = QHBoxLayout(widget)
+        line.setContentsMargins(0, 0, 0, 0)
+        start, end = QLineEdit(), QLineEdit()
+        remove = QToolButton()
+        remove.setText("×")
+        remove.setToolTip("Remove this break")
+        start.setToolTip("Where the stretch cut out begins")
+        end.setToolTip("Where the stretch cut out ends")
+        line.addWidget(start, 1)
+        line.addWidget(QLabel("to"))
+        line.addWidget(end, 1)
+        line.addWidget(remove)
+        self._break_stack.addWidget(widget)
+        row = BreakRow(widget, start, end, remove)
+        start.editingFinished.connect(lambda: self._set_break(number))
+        end.editingFinished.connect(lambda: self._set_break(number))
+        remove.clicked.connect(lambda: self._remove_break(number))
+        return row
+
     # --- changing -------------------------------------------------------------
 
     def _set(self, **values: Any) -> None:
@@ -290,8 +467,19 @@ class AxisForm:
         if not steps:
             return
         changed = self.spec.model_copy(update=values)
-        interval = changed.limits or self.current()
-        problem = too_many_ticks(changed, interval) if interval else None
+        interval = named = changed.limits or self.current()
+        index = panel_index(self.panel.document, self.axes_id)
+        typed = None
+        if interval and index is not None:  # a break's stretch has no ticks
+            # The figure as it would be: a wider range can bring a break into view.
+            figure = self.panel.document.figure
+            panels = list(figure.axes)
+            panels[index] = panels[index].model_copy(update={self.field: changed})
+            figure = figure.model_copy(update={"axes": panels})
+            counted = as_drawn(figure, index, self.field, changed)
+            interval = counted_interval(counted, interval)
+            typed = typed_ticks(figure, index, self.field)
+        problem = too_many_ticks(changed, interval, named, typed) if interval else None
         if problem is not None:  # left as typed, to be corrected
             message = problem[1]
             self.panel.report(f"{message[0].upper()}{message[1:]}.")
@@ -304,6 +492,83 @@ class AxisForm:
             self.show(self.spec)
         else:
             self.panel.clear_report()
+
+    def _set_breaks(self, breaks: list[tuple[float, float]]) -> None:
+        """Give the axis, and those sharing it, these breaks, as one step."""
+        document = self.panel.document
+        breaks = sorted(breaks)
+        if any(not a < b for a, b in breaks):
+            self.panel.report("A break needs a start below its end.")
+            return
+        if any(not end < start for (_, end), (start, _) in pairwise(breaks)):
+            self.panel.report("Breaks must be apart from each other.")
+            return
+        if breaks == current_breaks(document, self.axes_id, self.field):
+            return
+        try:
+            document.push(
+                set_breaks(document.project, self.axes_id, self.field, breaks)
+            )
+        except CommandError as exc:
+            self.panel.report(str(exc))
+            self.show(self.spec)
+        else:
+            self.panel.clear_report()
+
+    def _set_break(self, number: int) -> None:
+        breaks = current_breaks(self.panel.document, self.axes_id, self.field)
+        row = self.break_rows[number]
+        if number >= len(breaks):
+            self._set_typed(row, breaks)
+            return
+        ends = []
+        for edit, old in zip((row.start, row.end), breaks[number], strict=True):
+            text = edit.text().strip()
+            if text == self._shown(old):  # unchanged: not rounded to what shows
+                ends.append(old)
+                continue
+            try:
+                ends.append(self._parsed(text))
+            except ValueError as exc:
+                self.panel.report(str(exc))
+                return
+        self._set_breaks([*breaks[:number], tuple(ends), *breaks[number + 1 :]])
+
+    def _set_typed(self, row: BreakRow, breaks: list) -> None:
+        """Take the break typed into the empty row, once both ends are there."""
+        texts = [edit.text().strip() for edit in (row.start, row.end)]
+        if not all(texts):
+            return
+        try:
+            new = tuple(self._parsed(text) for text in texts)
+        except ValueError as exc:
+            self.panel.report(str(exc))
+            return
+        self._typing = False
+        self._set_breaks([*breaks, new])
+        if current_breaks(self.panel.document, self.axes_id, self.field) == breaks:
+            self._typing = True  # refused: left as typed, to be corrected
+
+    def _remove_break(self, number: int) -> None:
+        breaks = current_breaks(self.panel.document, self.axes_id, self.field)
+        if number >= len(breaks):
+            self._typing = False
+            self._show_breaks()
+            return
+        self._set_breaks([b for i, b in enumerate(breaks) if i != number])
+
+    def _add_break(self) -> None:
+        """Cut out an empty stretch of the data; where it has none worth it, an
+        empty row to type the break into."""
+        found = proposed_break(self.panel.document, self.axes_id, self.field)
+        if found is not None:
+            breaks = current_breaks(self.panel.document, self.axes_id, self.field)
+            self._typing = False
+            self._set_breaks([*breaks, found])
+            return
+        self._typing = True
+        self._show_breaks()
+        self.break_rows[-1].start.setFocus()
 
     def _set_range(self) -> None:
         low, high = self.low.text().strip(), self.high.text().strip()
@@ -321,6 +586,18 @@ class AxisForm:
             self.panel.report("Enter both ends of the range.")
             return
         self._set(limits=(a, b))
+
+    def _set_reversed(self, checked: bool) -> None:
+        """The box shows an axis as reversed also when only its range is typed
+        highest end first; turning it off then puts the range right as well."""
+        if checked:
+            self._set(inverted=True)
+            return
+        limits = self.spec.limits
+        if limits is not None and limits[0] > limits[1]:
+            self._set(inverted=False, limits=(limits[1], limits[0]))
+        else:
+            self._set(inverted=False)
 
     def _set_major_mode(self) -> None:
         mode = self.major.currentData()
@@ -341,7 +618,10 @@ class AxisForm:
             if self.major.currentData() == "step":
                 self._set(ticks=None, tick_labels=None, major_step=self._parsed(text))
             else:
-                values = [value * self._factor() for value in numbers(text)]
+                if self.dated:
+                    values = [date_number(part) for part in text.split(",")]
+                else:
+                    values = [value * self._factor() for value in numbers(text)]
                 self._set(ticks=values, major_step=None)
         except ValueError as exc:
             self.panel.report(str(exc))
@@ -384,10 +664,15 @@ class AxisForm:
         """A value in data units as the axis shows it."""
         if value is None:
             return ""
+        if self.dated:
+            return date_label(value)
         return f"{value / self._factor():.6g}"
 
     def _parsed(self, text: str) -> float:
-        """A number typed in the shown unit, in data units."""
+        """A number typed in the shown unit, in data units; a date on a date
+        axis."""
+        if self.dated:
+            return date_number(text)
         return number(text) * self._factor()
 
     # --- widgets ------------------------------------------------------------------
@@ -460,18 +745,25 @@ def _number_text(value: float | None) -> str | None:
     return None if value is None else f"{value:g}"
 
 
-def axis_summary(spec: AxisSpec) -> str:
+def axis_summary(spec: AxisSpec, dated: bool = False) -> str:
     """One line about an axis for a panel's form: "f (kHz) · linear · auto"."""
     unit = unit_shown(spec)
     name = plain(spec.label) if spec.label else "no label"
     unit = plain(unit) if unit else unit
     if unit:
         name = f"{name} ({unit})"
-    if spec.limits is not None:
+    if spec.limits is not None and dated:
+        shown = " – ".join(date_label(v) for v in spec.limits)
+    elif spec.limits is not None:
         factor = 10.0 ** PREFIXES[spec.prefix] if spec.prefix else 1.0
         low, high = (v / factor for v in spec.limits)
         shown = f"{low:g} – {high:g}"
     else:
         shown = "automatic range"
-    scale = dict((v, t) for t, v in SCALES)[spec.scale]
-    return f"{name} · {scale} · {shown}"
+    scale = "dates" if dated else dict((v, t) for t, v in SCALES)[spec.scale]
+    summary = f"{name} · {scale} · {shown}"
+    if spec.breaks and not dated:
+        factor = 10.0 ** PREFIXES[spec.prefix] if spec.prefix else 1.0
+        cut = ", ".join(f"{a / factor:g} – {b / factor:g}" for a, b in spec.breaks)
+        summary += f" · broken at {cut}"
+    return summary

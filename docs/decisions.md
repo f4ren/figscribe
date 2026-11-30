@@ -1752,6 +1752,25 @@ parameters would not match the axis they are read against.
   `set_range`, so neither can change a conversion without its axis and fits.
 - **Start values** of a fit that are not held are dropped on a conversion:
   in the old units they would mislead the fit. Held values stay as typed.
+- **Panels sharing the axis follow too** (added 2026-11-26), unless they show
+  other data against it: each panel's typed numbers are in the unit of its own
+  data. So a residual panel follows its fit's plot, while two panels with data
+  of their own each follow their own plot, and converting one back undoes just
+  that. A panel without data follows only if no panel of the axis shows other
+  data. Breaks are one between the panels, so they follow only then. Before,
+  only the plot's own panel followed, and residuals below kept the old unit.
+  Rejected: all panels or none (two data panels would block each other for
+  good), and converting once every plot has the same conversion (the numbers'
+  unit cannot be told then: A to h and back would multiply them by 3600).
+- **The y axis of a fit's residuals** follows a change of the plot's y unit
+  the same way. Residuals are differences, so what is typed there is scaled
+  and never shifted.
+- **An SI prefix** on the axis (0025) is dropped when the unit's text changes
+  (added 2026-11-26): it was chosen for the old unit, and "m" beside a new
+  "mV" reads "mmV". It stays when the text does. Panels sharing an axis have
+  one formatter, so it goes from all of them or from none, and only once each
+  that has one shows the new unit; with two data panels, the first one
+  converted reads "mmV", with right numbers, until the second follows.
 - **The unit text** follows when the axis showed the old conversion's unit,
   or the axis's own unit when the old setting gave none; taking a
   conversion with a unit back empties the axis's unit, since figscribe does
@@ -2517,7 +2536,9 @@ taken as it came.
 
 ### Decision
 
-- **Twelve examples**, each a folder in `examples/` with its data, its
+- **Twelve examples** (fourteen since 2026-11-26: *Up to the zinc point* for
+  broken axes and *An infrared spectrum* for a reversed axis, an open frame and
+  a decimal comma), each a folder in `examples/` with its data, its
   `.figscribe` project and a `thumbnail.png`: the Gaussian scan, a noisy sensor
   (reduced points over the raw line), an RC discharge, a freezing plateau
   (a formula for °C, a second axis), a resonance, a diode's current (symmetric
@@ -3126,9 +3147,22 @@ and an AppImage.
 
 Intel Macs (a second build; they use `pip`), Linux on ARM, `.deb` and Flatpak,
 a first start's Matplotlib font cache (it takes several seconds the first time
-and is written into the person's cache folder), `.figscribe` double-click on
-macOS (the app would have to handle the open-file event), *How to Connect…*
-naming the frozen program's path for MCP instead of `figscribe`.
+and is written into the person's cache folder), *How to Connect…* naming the
+frozen program's path for MCP instead of `figscribe`.
+
+### Changed (2026-11-05, after 0.3.0): a double click on macOS opens the project
+
+The first installer opened figscribe on a double click on a `.figscribe` file
+but not the file (found by the user). macOS does not put the name on the command
+line: it sends the running program a *file open* event, also when it starts it.
+`gui/app.py` has a filter on the application (`FileOpenFilter`, a child of the
+window, installed in `main`) that hands the file to `open_dropped`, the
+function that opens a dropped project, which asks before discarding unsaved
+work and shows an error for a file that is no project. And the app says it
+opens `.figscribe` files: `CFBundleDocumentTypes` in its `Info.plist` (the
+spec), checked by `smoke.py`, since Finder hands a file only to an app that does.
+Windows (a registry entry of the installer) and Linux (the command line, `%f`)
+needed neither.
 
 ### Changed (2026-11-05, before the release)
 
@@ -3168,3 +3202,929 @@ and less trodden with scipy and Matplotlib. **One file** (`--onefile`): a single
 download, but it unpacks to a temporary folder at each start. **Putting the
 installers into `release.yml`**: the publish job would need write rights and a
 failing installer would hold back PyPI.
+
+
+## 0067 — An axis can be drawn backwards, by a flag or by its range
+
+**Date:** 2026-11-20
+**Status:** accepted (roadmap F5.2, which asks for no answer; the box sits in
+the *Scale* section that decision 0050 arranged, which the user has not seen
+with it yet).
+
+### Context
+
+Wavenumbers and binding energies are drawn with the highest value first. A
+range typed highest end first already turned an axis around (`limits` says so),
+but an automatic range cannot be given ends, so there was no way to reverse it.
+
+### Decision
+
+- `AxisSpec.inverted: bool = False`. An axis runs backwards when the flag is
+  set **or** its range is typed highest end first (`render.ticks.reversed_axis`,
+  which the renderer, the script and the panel's box all ask). The flag does not
+  undo a backwards range.
+- The panel's box *Direction › Highest value first* shows `reversed_axis`, so it
+  never says "forwards" over a backwards axis. Checking it sets the flag;
+  clearing it is one undo step that sets the flag to False and, if the range is
+  typed highest end first, writes it lowest end first.
+- The renderer calls `axis.set_inverted(True)`, which keeps an automatic range
+  automatic and is not a toggle. Not `invert_xaxis()`: panels that share an axis
+  would each flip it, and two flagged panels would turn it forward again. The
+  script writes the same: a given range with the flag as `set_xlim(high, low)`,
+  as a person would, an automatic one as `ax.xaxis.set_inverted(True)`.
+- Panels that share an axis share its direction; a later panel's range typed
+  lowest end first turns it forward again, in the renderer and in the script
+  alike, since both work in the same order.
+- No schema bump: the default draws what was drawn, and no released file has the
+  field.
+
+### Alternatives considered
+
+**A flag that is the only truth** (clearing it turns a backwards range forward
+by itself): the model would have to rewrite ranges at load. **A box bound to the
+flag alone**: it lies for an axis reversed by its range, and clearing it does
+nothing, a dead control of the kind B8.4 removed. **`invert_xaxis()` in the
+script**: reads naturally, but breaks with shared axes.
+
+
+## 0068 — An open frame: only the left and bottom axis
+
+**Date:** 2026-11-20
+**Status:** accepted (roadmap F5.4; the user saw pictures of the open frame and
+of the half-done variant on 2026-11-20 and chose it per figure, with the
+default as it is).
+
+### Context
+
+Some journals and theses draw only the left and bottom axis. Hiding the top and
+right lines alone leaves the tick marks there standing in the empty, since a new
+figure has ticks on all sides (decision 0048).
+
+### Decision
+
+- `Figure.open_frame: bool = False`, one choice per figure so that every panel
+  matches, as the tick direction and the line widths are. In the *Ticks and
+  frame* section, a check box *Open frame*, before *Ticks on all sides*.
+- It is four rcParams, set in the one `plt.rcParams.update` the script already
+  writes: `axes.spines.top` and `axes.spines.right` off, and `xtick.top` and
+  `ytick.right` off, written out so that a style sheet that turns them on
+  (`classic`) does not win. Minor ticks follow.
+- While the frame is open, *Ticks on all sides* does nothing and is greyed out
+  (a rule in `gui/effect.py`, checked against the renderer).
+- A panel with a right y axis keeps that axis's line and ticks: the twin's right
+  spine is shown again, in the renderer and in the script. Only for an open
+  frame; a style sheet that hides the right spine keeps doing so, as before.
+- Insets and the panels of residuals are open too, like every panel. The outline
+  of a colour bar is its own and stays.
+- No schema bump: the default draws what was drawn and no released file has the
+  field.
+- Not done: offsetting the spines (the other half of roadmap F5.4), a frame per
+  panel.
+
+### Alternatives considered
+
+**Hiding the spines alone:** leaves tick marks floating, as the pictures showed.
+**A choice per panel:** panels of one figure would differ, which journals do not
+want, and a style template sets one look per figure. **Writing
+`ax.spines[["top", "right"]].set_visible(False)` in the script:** what a person
+often writes, but it needs a loop over the panels and the twin axes; the
+rcParams are one line and the script already uses them for the ticks.
+
+
+## 0069 — Updates: asked for on request, nothing downloaded
+
+**Date:** 2026-11-25
+**Status:** accepted (the user chose stage 1 of three: a notice).
+
+### Context
+
+The user asked how hard an updater would be. The installers are not signed
+(decision 0066), and the three systems and `pip` replace a program differently.
+
+### Decision
+
+- *Help > Check for Updates…* and `figscribe check-update` ask GitHub for the
+  latest release (`/repos/f4ren/figscribe/releases/latest`, which leaves out
+  drafts and pre-releases). **Only when the person asks**: figscribe does not go
+  online by itself.
+- The request carries the program's version in the `User-Agent` and nothing
+  about the person or the project. An unauthenticated request is limited to 60 an
+  hour per address.
+- **Nothing is downloaded or run.** The installed program offers to open the
+  release page; with `pip` it names the upgrade command. Only a page of the
+  repository is ever opened, whatever the answer says.
+- **No new dependency.** The standard library asks. Certificates are checked
+  through `truststore` where it is installed, which it is with the `chat` extra
+  and so in the installers: Python's own default looks for certificate files a
+  frozen program does not have. It is not injected into `ssl`, which the
+  assistant's connections use too. Without it, Python's default.
+- The installers' smoke test runs `check-update` in the frozen program and fails
+  on a certificate that cannot be checked or on a crash, not on a runner being
+  refused for asking too often.
+- The window waits for the answer, at most about eight seconds, with a wait
+  cursor, as *Load models* does in the assistant's settings.
+
+### Alternatives considered
+
+**Downloading and replacing by itself:** the program would fetch and run code
+from an unsigned release; a checksum from the same release does not protect
+against a taken-over account. It needs signing first. **A check at every start:**
+goes online unasked; may come later as a setting that is off. **Qt's network
+module:** uses the system's certificates and is already in the installers, but
+the command line would then need Qt. **PyPI instead of GitHub:** knows the
+versions, not the installers' page.
+
+
+## 0070 — CI: the slow tests in two jobs of their own
+
+**Date:** 2026-11-25
+**Status:** accepted (changes where decision 0028 runs the slow tests).
+
+### Context
+
+The user found CI very slow. A measured run took 14 minutes: the job on Ubuntu
+with Python 3.13, which alone ran the slow tests, took 12, every other job 2 to
+5; one macOS job also waited 10 minutes for a runner.
+
+### Decision
+
+- Every job of the test matrix runs the fast tests only. The slow tests run in a
+  job `slow`, on Ubuntu with Python 3.13 as before, in two parts of about the
+  same length, measured on 2026-11-25: `test_every_action.py` (half of the
+  time) and all other slow tests. The second part is named by what it leaves
+  out, so a new slow test runs without being listed.
+- The branch protection is unchanged. It requires `ruff` and the three jobs with
+  Python 3.11; the job that ran the slow tests was not among them, and its name
+  stays.
+- When one part grows much longer than the other, move a file between them.
+
+### Alternatives considered
+
+**A sharding plugin** (`pytest-split`): balances by recorded times, but is a
+dependency and a file of times to keep current. **Splitting by test number in a
+conftest:** code to maintain for what two paths do. **Fewer macOS jobs on pull
+requests:** shortens the wait for a runner, but a failure of one version would
+show only after the merge; not done.
+
+## 0071 — Number format per axis, decimal comma per figure
+
+**Date:** 2026-11-26
+**Status:** accepted (roadmap F5.1; the user saw pictures of the formats and
+chose them on 2026-11-20, the point staying the default). Where the settings
+sit, *Number format* and *Decimals* in the axis form's *Scale* (arranged by
+decision 0050) and *Decimal comma* in the figure's *Text*, the user has not
+seen yet.
+
+### Context
+
+Matplotlib chooses how tick numbers look, and has no setting for a decimal
+comma, which German theses and journals ask for.
+
+### Decision
+
+- `AxisSpec.number_format`: `"auto"`, `"fixed"` or `"scientific"`, with
+  `AxisSpec.decimals` (0 to 10, default 1). A format applies to the value as
+  shown, so with a prefix to the prefixed one. Typed `tick_labels` win.
+- `Figure.decimal_comma: bool = False`: every axis and color bar of the figure.
+  Not legends, notes, fit results or typed labels, which are text.
+- Where figscribe writes a number itself (`render.ticks.tick_text`), the comma
+  replaces the point in that text. Where Matplotlib writes it, a subclass of
+  `ScalarFormatter` or `LogFormatterSciNotation` replaces it in Matplotlib's
+  text, also in the offset at the end of an axis. Inside mathtext the comma is
+  written `{,}`, or TeX puts a space after it ("2, 5").
+- The script defines `decimal_comma`, `power_of_ten` and these classes, only
+  those it uses; renderer and script have the same text, and the equivalence
+  test compares them.
+- On a log axis spanning less than a decade Matplotlib numbers minor ticks.
+  Where figscribe writes the numbers and the user set no major ticks,
+  `MinorLogNumbers` writes those same ticks our way; before, they were silenced
+  and such an axis could be left without a number, also with a prefix.
+- "Fixed" rounds and adds 0 before formatting, so that -0.001 reads 0.0, not
+  -0.0. Not Python's `z` format: it needs 3.11, and a script runs without
+  figscribe, on 3.10 too.
+- Panels that share an axis share its ticks and numbers. A panel without a
+  format of its own sets no comma formatter over another's format or typed
+  labels. Where a shared axis is not linear, the script writes its ticks after
+  every panel has set the scale, because setting it again resets them; the
+  renderer places ticks last anyway.
+- No schema bump: the defaults draw what was drawn, and no released file has
+  the fields.
+
+### Alternatives considered
+
+**`axes.formatter.use_locale` with `locale.setlocale`**: locale names differ
+between systems, a machine may lack them, and the script would draw differently
+on its reader's computer. **A figure-wide number format, overridable per axis**
+(the roadmap's first idea): axes of one figure rarely share a format; the
+comma is what a whole document shares. **×10ⁿ once at the axis end** as a
+format: *Show values in* already puts the factor into the unit, which physics
+journals prefer; not built. **A comma setting per axis**: a figure with both
+marks would be a mistake.
+
+## 0072 — A broken axis: one axis with a squeezed scale
+
+**Date:** 2026-11-26
+**Status:** accepted in part (roadmap F5.6). The user chose a broken axis, on x
+and y, with several breaks, for a measurement far from the rest. Everything
+else below was decided at their request and they have not seen it.
+
+### Context
+
+A lab user adds a measurement at the zinc point (419.5 °C) to points near room
+temperature. Matplotlib has no broken axis.
+
+### Decision
+
+- `AxisSpec.breaks`: a list of (start, end) in data units, rising and apart;
+  those stretches are cut out. No schema bump.
+- **One Matplotlib axis** with a "function" scale: linear, except that each
+  break takes 2.5 % of the axis; the stretches are to one scale. Plots, the
+  right y axis, shared panels, the legend, notes, insets and the preview's
+  zoom work as on any axis. What falls into a gap is clipped away, grid lines
+  and frame too, and slanted marks stand at the ends. Markers and scatter
+  points within a break are taken out, since a clipped marker would still
+  reach out of the gap; this happens last, so that they count for the range.
+- **No line or band is drawn across a break**: a NaN goes between the points on
+  either side. A straight line through a squeezed stretch would show values
+  the data do not have. A fit's curve is sampled on each stretch. This holds
+  for an Allan deviation too. A break that a typed range does not show, because
+  it lies outside the range or around all of it, cuts nothing.
+- **What the renderer breaks is the one answer.** Breaks that leave nothing of
+  an axis's range, typed or filled by its data, are not drawn, and nothing is
+  then cut, hidden or left out of the tick count. The renderer finds this out
+  by plotting, and plots a second time where it had guessed otherwise; the
+  script takes its answer. The problem list and the axis form do not plot and
+  work it out from the typed range or the points, which is approximate.
+- **Ticks** are placed one by one: Matplotlib's step over what is shown, each
+  stretch getting at least one, none within a break, and automatic ones clear
+  of the marks. Typed ticks within a break are left out.
+- An **automatic range** is worked out for the squeezed scale and fixed to six
+  digits. The gap's width follows from the model's range or the data, not from
+  the preview's zoom.
+- **Linear x and left y axes only**, no images (a color mesh is fine). The
+  history refuses a command that would make a broken axis logarithmic; the
+  problem list names it in a file, and the axis is drawn whole.
+- **Panels sharing an axis share its breaks**; the panel sets them together.
+- **A change of units takes the breaks along**, on every panel sharing the
+  axis, while none of them shows other data against it.
+- **Ticks are counted over what is shown**, so a step that fits the stretches
+  is not refused for the ones cut out.
+- The **script** defines `squeezed`, `across_breaks` and `cut_out`. It finds
+  the cuts from its own data, but the gap's width, the ticks, an automatic
+  range and the stretches of a fit are numbers as drawn for this data, which a
+  comment says. Without data it can read, the script draws the axes whole
+  and says so.
+- Points, reference lines and ranges within a break are not shown, and the
+  problem list says how many points. A note placed there is drawn.
+- In the GUI: *Scale* has a row per break and *Add a break*, which cuts the
+  widest empty stretch of the data; a right click in a panel, or on a panel or
+  axis in the outline, offers the same; the search finds it by "break", "gap",
+  "skip".
+
+### Alternatives considered
+
+**Separate Matplotlib axes side by side**, as the roadmap expected and as
+Matplotlib's examples do: with x and y and several breaks that is a grid of
+axes in every panel, each drawing every plot again, and legends, notes, insets,
+the right axis, shared panels, label alignment and the preview's picking all
+take one panel to be one axes. **A white patch over the gap**: in a
+transparent export it is a white bar. **Lines left to cross the gap**: what a
+side-by-side drawing does, but here the straight segment on screen is not the
+data's. **Each stretch with its own scale** (to magnify the far point): not
+asked; the axis would no longer read as one.
+
+
+## 0073 — Minor grid lines of their own
+
+2026-11-26. Roadmap F5.10.
+
+### Context
+
+A lab user asked for minor grid lines thinner than the major ones, set apart
+(2026-11-04). One width, style and color served both.
+
+### Decision
+
+Per panel, beside the grid's settings: `grid_minor_color`,
+`grid_minor_linewidth` and `grid_minor_linestyle`, each empty meaning as the
+major lines, with one exception the user chose (2026-11-26, from a picture of
+both): where *Grid lines at* is "both" and no minor width is given, the minor
+lines are **half as thick**, as half of `grid_linewidth` or else of the
+style's `grid.linewidth`. Where only minor lines are shown, there is nothing
+to set them apart from, and they keep the grid's width.
+
+- Saved figures that show both kinds look different once opened. No schema
+  bump: the fields have defaults.
+- With "both", the renderer and the script make two `grid()` calls; the script
+  writes the half as a number where `grid_linewidth` is given, else as
+  `plt.rcParams["grid.linewidth"] / 2`, so it follows the style sheet.
+- The fields are greyed while the grid is off or shows only major lines.
+- A style sheet that sets `grid.minor.linewidth` of its own (Matplotlib 3.11)
+  is overridden by the half; a width typed in the panel is the way to another.
+
+### Alternatives considered
+
+**Equal widths unless set**: saved files unchanged, but the wish would need a
+setting in every figure. **A lighter color instead of a thinner line**: was
+not asked, and in print a thin line reads better than a pale one.
+
+## 0074 — The fitted curve beyond the data
+
+2026-11-26. Roadmap F1.9.
+
+### Context
+
+A lab user wants the fit drawn over a larger range than the points, to
+extrapolate (2026-11-04). `extend_curve` reaches across the data, never
+beyond. The user decided, after pictures of the variants: **a fit holds only
+for the measured data**. Going beyond them has to be stated, so that one
+thinks about it instead of taking it for granted, and the figure should show
+which part no points back.
+
+### Decision
+
+- `FitCurve.curve_range`: the curve is drawn from one x to another, in the
+  units the plot shows. Typed in the fit dialog (*Draw curve from … to …*) and
+  in the panel (*Curve from, to*). A unit conversion moves it with the fit
+  range.
+- `FitCurve.curve_to_limits` (*To the axis limits*): the curve is drawn across
+  the range **typed** on the x axis, of this panel or one sharing it. Ticking
+  it is a deliberate step. With an automatic range it does nothing; the box is
+  greyed then, and a file that has it ticked is told in the problem list.
+- Where the curve leaves the data it is drawn differently, **dashed** by
+  default in the curve's color and width. The user wants to switch that off
+  and to set that part themselves (2026-11-26): `mark_extrapolated` (*Mark the
+  part beyond the data*, on) with `extrapolated_linestyle` (*Line beyond the
+  data*), `extrapolated_color` and `extrapolated_linewidth`, the last two
+  empty for the curve's. One box switches it off, as for the grid, rather than
+  three fields to be set back; the three are greyed while it is off.
+- "The data" are the x values the plot shows, fitted or not: between them the
+  reader sees the points, so a stretch outside the fit range is not marked,
+  and figures with `extend_curve` are drawn as before. The part beyond has no
+  legend entry. If it would look like the rest in style, color and width while
+  the box is on, the problem list says so.
+- Order of the ends: typed axis limits where asked for, else `curve_range`,
+  else as before. Given ends win over `extend_curve`. The fit itself, its
+  residuals and its range are not touched.
+- The curve is sampled at the data's ends too, so the two lines meet; the
+  script draws them as two `plot` calls with the same color.
+- On a log x axis a curve with given ends is sampled evenly in log x
+  (`np.geomspace`). Without given ends it is sampled as before, so saved
+  figures are drawn unchanged.
+- An automatic axis range follows the curve, and its samples count among the
+  axis's values (breaks, the break dialog). The problem list reports a typed
+  range that misses the data altogether, and a curve from zero or below on a
+  log axis.
+- No schema bump: the fields have defaults, and those that are not "off", the
+  box and the dashed style, count only where ends are given.
+
+### Alternatives considered
+
+**To the edge of an automatic axis**: decided against (the user, 2026-11-26).
+The curve would extrapolate without anyone having asked for how far, and by
+as much as whatever else moves the axis. **Only typed numbers, no *To the axis
+limits***: the box follows limits that may be widened for other reasons; kept
+because the dashed part then shows it. **One open end** (from the data to a
+typed x): a third meaning of an empty field; both numbers are typed, as for
+the fit range.
+
+## 0075 — Use another file for a data file
+
+2026-11-27. Roadmap E4.
+
+### Context
+
+A lab user "wanted to change the name of the .csv in the template and did not
+manage" (2026-11-04). A source's file could only be taken again when it had
+changed or gone missing. The user chose the reading "draw the same figure with
+a different file" (2026-11-26).
+
+### Decision
+
+*Use another file…* on a data file: in its context menu in *Contents*, in its
+panel and in the search (Ctrl+K). One undo step.
+
+- The file is read **the way the old one was**; one that cannot be is refused
+  with the settings that were tried. Every source read from the old file goes
+  over together (the arrays of an `.npz`), and an array must be there under its
+  name.
+- **Fits are run again**: a different file under an old fit curve would be a
+  wrong figure. A predefined model guesses its start values anew, and where
+  that fails tries the ones it had; an own formula starts from those only,
+  since nothing can be guessed for it. They change only where the fit
+  succeeds; held values and bounds stay. A fit that fails or does not converge is left **not
+  fitted**, so it draws nothing, and is named.
+- **Left-out rows are taken back in**, with a message: their numbers meant the
+  old file.
+- Ranges, axis limits, breaks and curve ends are in the data's units and the
+  user's; they stay, and the problem list says where they no longer fit.
+- **Columns under other names are asked for** (added 2026-11-27: the lab user
+  wanted a figure of theirs for other data, whose columns need not be called
+  the same). Where plots use a column the new file has under no such name, a
+  dialog asks for each which column takes its place, and proposes the one at
+  the same position; every plot using it follows, in the same step. A column of
+  the same name is never asked about, and without a missing one there is no
+  dialog. Cancel cancels the whole change. Columns go by name: a file without a
+  header line, and arrays of NumPy files, have none to choose.
+- A column given no place (*(not in the new file)*) is listed, as after a new
+  version; the change is made anyway.
+- **No assistant tool**, as for *Locate file…* (0007): the assistant must not
+  point a source at other files on the machine.
+
+### Alternatives considered
+
+**Keep the old fit results** until *Fit again* is pressed, as *Use the new
+version* does: for a different file the curve would belong to other data.
+**Refuse the swap when a fit fails or a column is missing**: the user could not
+then point the plots at the new columns. **Choose the reading options in the
+same step**, through the import dialog: not built; a follow-up if files differ
+in their separator or header.
+
+## 0076 — A fit follows what it was fitted to
+
+2026-11-27.
+
+### Context
+
+A fit's result is stored. The window and its export draw it, while the
+generated script runs `curve_fit` again. Only some changes fitted again: the
+units, the x range, left-out rows, the Allan settings and the fit dialog.
+After *Use the new version* or *Locate file…*, another column, a reduction,
+the y errors switched off, a file read differently, or a fit's range or model
+set by the assistant, the window kept the old curve over the new data and the
+script drew another one. All of these were so in 0.3.0.
+
+### Decision
+
+One rule, where changes are applied (`Document.push` and the assistant's
+workspace), not in each command: **whatever changes what a fit is run on runs
+it again in the same undo step** (`refits.fits_follow`).
+
+- What a fit is run on: its model, start values, held values, bounds and
+  range; the fields of its plot that decide the points; and the files they are
+  in, by their hash and reading options, not their path. Every field of a plot
+  and of a fit is listed as one or the other, which a test holds.
+- A fit whose result the command sets is left alone, unless a later change in
+  the same command alters its inputs again. This is told by what the command
+  contains, not by whether the value changed.
+- A fit is run again from the start values it has, which may have been typed;
+  a predefined model is guessed only where that fails. Where the model is
+  another, the guess goes first. Start values set by the same command are the
+  only ones tried. An own formula starts from its values only. They change only
+  where a fit succeeds. (A unit change drops the start values of a fit with a
+  result, as before, since they are in the old units: 0041. For an own formula
+  that means ones; a follow-up.)
+- A fit that cannot be run or does not converge is left **not fitted**: it
+  draws nothing, and the problem list says so. The change itself is kept. The
+  commands that refused before (units, x range) still do, but not for a fit
+  that has no result and could not be fitted before the edit either.
+- Where a fit's inputs change while its files cannot be read, it is left not
+  fitted too: no result is better than one of other inputs.
+- A fit without a result is tried again whenever its inputs or the path of its
+  file change, so it fills in once what was wrong is put right. That includes
+  one added without a result, when its plot's data changes. A file put back at
+  the same place outside figscribe changes nothing it is told of; the problem
+  list still names the fit.
+- A project saved with an old result stays as it is until something its fit
+  uses changes, or *Fit again with the current data* is pressed.
+
+### Alternatives considered
+
+**Fit again in each command that needs it**: what was there, and each new
+setting or way in could forget it. **Only say that a fit is old**: the window
+and the script would still disagree. **Check every fit when a project is
+opened**: changes a file without being asked.
+
+## 0077 — A fit that did not converge is drawn nowhere; own formulas keep their start values
+
+2026-11-27. Roadmap B10, items 1 to 4.
+
+### Context
+
+Where `curve_fit` gives up, the stored parameters are the start values. The
+window drew a curve from them, while the script, which runs the same
+`curve_fit`, stopped with an error. A unit change dropped an own formula's
+start values, so it started from ones.
+
+### Decision
+
+- A result that did not converge is **drawn nowhere**: not the curve, not its
+  residuals, in the window and in the script alike (`FitCurve.drawn_result`).
+  This covers every way it gets there, saved projects included. The result card
+  keeps its warning and the problem list says that no curve is drawn.
+- **One rule for every fit run again on its own** (an edit, the rule of 0076,
+  *Use another file…*; `fit.keeps`): the result is kept only if it converged.
+  An own formula must also have its parameters decided by the data as much as
+  before, since from start values of before the change curve_fit may stop where
+  it started. A predefined model need not: strongly dependent parameters, such
+  as a polynomial's in kelvin, have no uncertainties though the curve fits.
+  Otherwise the fit is left not fitted. *Fit again* and the fit dialog keep
+  what they get, with the card's warning: the user asked.
+- **A unit change keeps an own formula's start values** (the user, 2026-11-27,
+  taking the recommendation): nothing can be guessed for it. Where it may not
+  be kept after the change, it is left not fitted; the unit change is never
+  refused for it. A predefined model drops the start values it can guess anew,
+  as before (0041), with a result or without, and also where it then cannot be
+  fitted: they are in the old units. Held ones stay; undo brings all back.
+- Breaks are converted **panel by panel**, like the range typed on an axis,
+  also beside data in other units; so where each panel of a shared axis holds
+  one dataset, converting them all converts every break (0072 kept them while
+  any panel showed other data). **Not solved:** a panel that holds two
+  datasets itself, or none, keeps its range and breaks, and where it is the
+  first of the panels sharing the axis its breaks are drawn. Which unit the
+  typed numbers are in cannot be told from the model.
+- The fit dialog keeps every stored number it shows rounded, unless its text
+  is changed.
+
+### Alternatives considered
+
+**Draw a fit that gave up, marked as such**: the script cannot draw it without
+code that no person would write. **Convert a formula's start values**: not
+possible for a formula in general.
+
+## 0078 — Draw a function
+
+2026-11-27. Roadmap F15.
+
+### Context
+
+Suggested by the user (2026-11-03): a theory curve beside the data, or on an
+Allan plot the line of slope −1/2 for white noise. A fit curve is such a curve,
+but needs data and a fit.
+
+### Decision
+
+Agreed with the user (2026-11-27, as recommended):
+- **A new artist `FunctionPlot`**: a formula in x in the safe language of own
+  fit formulas, a value for every other name (a field each in the panel;
+  numbers may stand in the formula too), a color, line style and width, a
+  legend entry. *Insert > Add Reference > Function…*, a panel's context menus,
+  the search, and the assistant.
+- **It is not fitted.** *Fit…* with an own formula does that.
+- **Where:** its own range if typed, else the x range typed on the axis, else
+  that of the data on it; worked out from the model, never from what is on the
+  axes so far. Without any, the problem list asks for one.
+- **It moves no limits of a panel that shows data**, whatever it reaches and
+  wherever it stands in the order of drawing: the line is added as it is
+  (`add_artist`; `plot(scaley=False)` does not hold, as the next plot scales to
+  it after all). A panel of functions alone is scaled by them. An axis with no
+  data of its own beside data on the other is scaled by the function alone: y
+  for a right axis or a panel below sharing x, x for a panel that shares only y.
+- It has **a color of its own** (black), taking none of the color cycle, so
+  adding one recolors no plot.
+- Sampled as a fit curve: evenly in log x on a log axis, on each stretch of a
+  broken one, no line across a break.
+- **The formula is in the numbers the axes show.** A unit change cannot
+  rewrite it; a range typed for the function moves with the axis.
+- A formula that cannot be read opens with the file, draws nothing and is
+  listed. Changing it keeps the values of names that remain, in one step.
+- "The data" are the points the plots use ("Use only values"), a color mesh's
+  or image's x, and for residuals their data's.
+- The script defines a function per formula from the checked tree, never from
+  the text, named after its legend entry and ending in `_function`, so that it
+  takes no name the script needs, and calls it with the numbers. Where the
+  formula divides or takes powers, the numbers are made NumPy's, so that 1 / 0
+  is inf as drawn and no error.
+- A new kind with defaults: no schema bump.
+
+### Alternatives considered
+
+**Named constants only** or **numbers in the formula only**: both are allowed.
+**Extending the axes to a typed range**: not done, the user agreed that a
+function moves no limits; the axis limits can be typed.
+
+---
+
+## 0079 — Excel and LibreOffice Calc files (F7.3)
+
+2026-11-27. Accepted (the user: more formats now, Excel and Calc, "build it" to
+the proposal).
+
+### Context
+
+Lab data often lives in spreadsheets, some columns computed from raw ones.
+Saving each as CSV first is a step that is forgotten, and the copy goes stale.
+
+### Decision
+
+- `.xlsx` (and `.xlsm`), `.ods` and the old `.xls` are read as they are.
+- **A new dependency, `python-calamine` (>= 0.5.4, MIT)**, a binding of the Rust
+  library calamine: one compiled package without dependencies of its own that
+  reads all three, with wheels for every Python and system figscribe supports,
+  and its license in it for the installers' notices. A fixed dependency, so that
+  a spreadsheet opens wherever figscribe is installed. 0.5.4 is the first with
+  wheels for Python 3.14.
+- Hidden sheets are listed after the others and chart sheets not at all; a
+  name used twice gets its column letter; a plotted column with text is listed
+  among the problems.
+- **A source is one sheet**, with the row of the column names and rows skipped
+  below it, as for CSV; rows are numbered as the spreadsheet numbers them. The
+  table starts at the first column with something in it. A column without a
+  name is called after its letter. Wholly empty rows are left out.
+- **A column is made into numbers when it is used**, so that notes and dates in
+  other columns do no harm. An empty cell is a gap. Text that reads as a number
+  with the file's decimal mark is that number. Any other text, TRUE and FALSE,
+  and a date or time are refused, naming the cell; date axes are not decided
+  (F5.5).
+- **A formula's stored result is read**, as saved by the program that wrote the
+  file; nothing is calculated again. A formula error (`#DIV/0!`) and a formula
+  without a stored result read as empty cells, which the library does not tell
+  apart; the import dialog says how many empty cells a column has.
+- **The script reads the file itself** with `python-calamine` and two short
+  functions of its own, and says that it needs the package.
+- The hash is of the whole file, so saving the workbook again, with a change on
+  another sheet too, is a changed file.
+- A new kind of source with defaults: no schema bump.
+
+### Alternatives considered
+
+**pandas** `read_excel`: better known, but large, and it needs a reader package
+per format besides. **openpyxl and odfpy**: two packages, no `.xls`, and odfpy
+is slow. **An optional extra** or **"save as CSV"**: the user wants the files
+to open. **Converting to CSV on import**: the script and the figure would no
+longer follow the file that is edited.
+
+---
+
+## 0080 — Licenses of Rust code in the installers
+
+2026-11-27. Accepted (the user: do what needs no question before 0.4).
+
+### Context
+
+Wheels with compiled Rust code (python-calamine; since 0.3.0 pydantic-core,
+rpds-py, jiter and cryptography through the extras) carry the license of the
+Python package alone. The libraries compiled in, 168 of them, ask for theirs to
+go along. The wheels list them in a CycloneDX file with their licenses and
+authors, but without their license files or copyright lines.
+
+### Decision
+
+`packaging/notices.py` reads those lists when an installer is built: each crate
+with its version, authors, address of its source and the license taken (the
+most permissive offered, MIT first), followed by the standard texts from the
+SPDX license list, kept in `packaging/licenses/spdx`. A crate without a license,
+or with one that has no text there, stops the build.
+
+The lists also name C libraries. Those are decided one by one
+(`notices.PARTS`), since a list may name what is not shipped: Pillow's names
+libimagequant (GPL) and FriBiDi (LGPL), neither of which is in its wheels, and
+the installer test fails if either is collected. PyInstaller did collect
+FriBiDi from the Linux build machine; the spec now leaves it out. OpenSSL (in
+cryptography) and
+libXau (in Pillow's wheels) were named by no file and are added. A part not
+decided yet stops the build.
+
+### Alternatives considered
+
+**Downloading every crate while building** to copy its own license file with
+the copyright lines: the build would depend on a second package index; the
+source address is given instead. If more is ever asked for, this is the next
+step. **cargo-about or similar**: needs the sources and a Rust toolchain.
+
+---
+
+## 0081 — HDF5 files (F7.1)
+
+2026-11-28. Accepted (the user: HDF5 next; `h5py` built in, "as recommended").
+
+### Context
+
+HDF5 is in the brief's first version and what many instruments and lab programs
+write. The model had a source kind for it without a reader. An HDF5 file is not
+a table but a tree of groups and datasets, so what a data source is had to be
+settled.
+
+### Decision
+
+- **A new dependency, `h5py` (>= 3.15.0, BSD-3-Clause)**, which needs only
+  NumPy and brings the HDF5 library, with wheels for every Python and system
+  figscribe supports. A fixed dependency, as for spreadsheets (0079), not the
+  optional extra the roadmap proposed. 3.15.0 is the first with wheels for
+  Python 3.14.
+- **A source is one entry of the file**: a group, whose one-dimensional
+  datasets of numbers are its columns; a table of records (compound dataset),
+  whose number fields are; a one-dimensional dataset, which is one column; or a
+  two-dimensional dataset, read by column number.
+- **The datasets of a group need not be of one length**: a spectrum often sits
+  beside a time series. Plotting two columns of different length says so, as
+  for any plot; such a group cannot be taken as one table for an image.
+- **Numbers are integers and floating-point values.** Text, true and false,
+  named values (enumerations), complex numbers and dates are no columns, and
+  the import says what was left out and why.
+- **Only what the file holds is read.** Refused: external links, virtual
+  datasets and external storage. The hash does not cover their values, and read
+  from the hashed bytes in memory HDF5 resolves an external link within the
+  same bytes and fills a virtual dataset with zeros, silently.
+- **The bytes hashed are the bytes read**, as for the other formats, so the
+  whole file is held in memory; only the plotted datasets are decompressed.
+  Very large files are left to E1.
+- Units come from a dataset's `units` or `unit` attribute. Scale and offset
+  attributes, as netCDF writes them, are not applied.
+- The script reads the same datasets with `h5py`, from the bytes it has hashed:
+  opened by its path, a file that a measuring program still holds open is
+  refused for its lock, though figscribe reads it.
+- Whether a dataset can be read is told from its filters, without reading it,
+  so that a large file lists quickly.
+
+### Alternatives considered
+
+**An optional extra `figscribe[hdf5]`**: a file that opens on one computer and
+not on the next. **Choosing single datasets one by one**, each a source: a run
+with ten channels would be ten imports. **Opening the file by its path** after
+hashing it: saves memory, but figure and hash could come from different
+versions of a file that a measurement is still writing.
+
+## 0082 — Date and time axes (F5.5)
+
+2026-11-28. Accepted for what the user chose: a date and time axis, switched
+per plot to the time since the start; ISO text, date cells of spreadsheets and
+the timestamps of NumPy and HDF5 files; time zones not converted. The rest is
+the proposal this is built with.
+
+### Context
+
+Logged data carries timestamps. Until now a date cell of a spreadsheet was
+refused, a CSV file with dates could not be read at all, and a NumPy array of
+`datetime64` was silently read as large integers.
+
+### Decision
+
+- **A source records which columns are times** (`time_columns`, by index),
+  found on import, so that the model alone says what an axis shows and a script
+  can be written without the file. No schema bump: without the field nothing
+  changes.
+- **What counts as a time:** ISO text, `YYYY-MM-DD` with an optional time of
+  day after `T` or a blank; date and date-time cells of a spreadsheet;
+  `datetime64` in NumPy and HDF5 files. A column is a time column when every
+  filled cell is a time. Empty cells are missing values.
+- **Time zones are cut off, not converted** (`+01:00`, `Z`): a time is read as
+  written. NumPy alone would convert to UTC without a word. A series across a
+  change to summer time then repeats or skips an hour.
+- **A time of day without a date, and a duration cell**, stay refused: a
+  column of numbers, such as the seconds since the start, says what is meant.
+- **Times stay `datetime64[us]`** from the reader to the plot, and the script
+  reads and plots them as a person would.
+- **A converted time column counts from its start**: the existing choices s,
+  min, h and days then always start at the earliest time, and the result is a
+  column of numbers for which everything works as before.
+- **An unconverted time column makes its axis a date axis.** Limits and ranges
+  are stored as days since 1970-01-01, as Matplotlib counts them, and typed as
+  dates. Tick labels are numbers only (`2026-11-01`, `12:00`): month names
+  would follow the system's language in the window but not in the script.
+- **On a date axis:** lines, points, error bars, reference lines, ranges and
+  notes. Listed as a problem, pointing to the time since the start: fits and
+  residuals, functions, histograms of times, reduced points, broken axes,
+  logarithmic scale, errors of a time, images and color meshes, and times and
+  numbers on one axis.
+- **The times of an Allan deviation** may be a time column.
+
+### Alternatives considered
+
+**Seconds since 1970 as plain numbers** all the way: no code would see a new
+type, but the script would convert there and back, and a column of times would
+look like any other. **Fits on a date axis**, in days since 1970: the
+parameters would mean nothing and the fit would be badly conditioned; a fit in
+the time since the start of the plot can follow if asked for.
+
+## 0083 — Baseline, smoothing, normalising and peaks (F10)
+
+2026-11-28. Accepted for what the user chose: all four, as proposed to them
+(a baseline fitted in x ranges they give, a moving average or Savitzky–Golay,
+normalising to a maximum or an area, peaks marked with their x; a fixed order;
+fits on the processed values). The rest is the proposal this is built with.
+Two steps: smoothing and normalising first, then the baseline and the peaks.
+
+### Context
+
+Roadmap F10: light analysis when plotting measurements, judged by decision
+0036 — standard figures of many fields, a few lines of NumPy and SciPy in the
+script, settings on a plot with nothing computed stored.
+
+### Decision
+
+- **Settings of a line, points or error bar plot**; the data file stays
+  untouched. One module, `figscribe/process.py`, which `plot_data` calls, so
+  that the renderer, the fits, the dialogs and the script compute the same.
+- **Order:** unit conversion, x range, rows left out and not finite, then
+  baseline, smoothing, normalising, and then fewer points (0045).
+- **Rows.** Smoothing and normalising use the rows that are measured: in the
+  range, not left out, x and y finite. Smoothing runs over these in the order
+  of the file; the other rows keep their values. A window and Savitzky–Golay
+  count points, so they assume evenly spaced data.
+- **Smoothing:** `scipy.signal.savgol_filter` (its default ends), or
+  `scipy.ndimage.uniform_filter1d` with the ends continued. The window is odd,
+  at least 3 and at most the number of rows used.
+- **Errors** stay as they are when smoothed, and are scaled with the values
+  when normalised. Neighbours of a smoothed series are no longer independent,
+  so a fit to it is listed as a problem: its uncertainties and χ²ᵣ say nothing.
+- **Normalising** divides by the maximum, or by the area under the points
+  (trapezoids, x sorted). It is a setting of its own, shown beside *y in*, since
+  it comes after the baseline. The unit leaves the y axis's label, and typed
+  limits and marks on the axis are converted along, as for a unit (0041).
+- **On date axes** smoothing and the maximum work; an area over dates, like the
+  baseline and the peaks, needs the time since the start.
+- **Baseline:** a constant, a straight line or a polynomial of degree 2 to 9,
+  fitted by least squares (`numpy.polynomial.Polynomial.fit`, which scales x)
+  to the measured points in the x ranges given, all of them without ranges, and
+  subtracted from every value. y errors stay: the uncertainty of the curve is
+  not added. The ranges follow the x unit; a change of the y unit moves the axis
+  by its factor only, since an offset is subtracted with the curve.
+- **Peaks** change no value. `scipy.signal.find_peaks` runs over the points the
+  plot draws; the prominence is in the y unit shown (a tenth of the span unless
+  given, and it follows the unit), the distance counts points, as that function
+  does. Each peak gets its x above it with a short line, or a triangle; the
+  automatic y range gets room for the labels. No peaks on date axes.
+- **A change that cannot be computed** (a window longer than the data, nothing
+  above zero to normalise to) is refused with the reason; taking a setting off
+  never is. A plot that can no longer be computed, as after a new version of
+  its file, is not drawn, nor are its fits, and is listed; the preview and the
+  script leave out the same.
+- **Where a change of units moves normalised values** (the x unit under an
+  area, a unit with an offset) the y axis follows. A unit typed on the y axis
+  does not come back when normalising ends, as with a unit conversion.
+
+### Alternatives considered
+
+**Normalising as a choice of the unit conversion:** it would run before the
+baseline, against the wrong maximum. **Smoothed curves as plots of their own**
+that refer to another plot: one more kind of plot, while a second plot of the
+same columns shows raw and smoothed data already. **Propagating errors through
+the filter:** the points stay correlated, which a fit cannot be told.
+
+---
+
+## 0084 — The AppImage: no GNU readline, and its system libraries named
+
+2026-11-29. Accepted (found while preparing 0.4, roadmap R9; confirmed by the
+user 2026-11-30).
+
+### Context
+
+PyInstaller takes into the AppImage not only Python and the wheels but also
+libraries of the Linux build machine, 81 of them (Qt's, GTK's for its GTK
+theme, and those they load). No notice named them (0080 covers Rust code only).
+One is GNU readline, under the GPL-3.0, collected for Python's `readline`
+module, which figscribe does not use. The AppImage of 0.3.0 contains it; the
+disk image for macOS, where that module uses the system's libedit, does not.
+
+### Decision
+
+The `readline` module and library are left out of every installer, and the
+installer test fails if they are collected. `packaging/notices.py` appends to
+the AppImage's notices each Ubuntu package that provides a library, with the
+license figscribe takes it under, the address of its source, its copyright
+file and the license texts that file refers to. The packages are listed one by
+one (`SYSTEM_PACKAGES`); a library of a package not listed stops the build.
+
+The source is pointed to (Ubuntu's, on Launchpad), not shipped with the
+release. The LGPL-3.0 and the MPL-1.1 allow another server; the older LGPL asks
+for the source from the same place or a written offer. So the libraries that
+are "LGPL 2 or later" are taken under version 3, and cairo, which is "LGPL-2.1
+or MPL-1.1", under the MPL. Whoever distributes stays responsible for the source
+being available. This is a reading of the licenses, not legal advice.
+
+### Alternatives considered
+
+**Leaving the system libraries out** of the AppImage and taking the host's: it
+would ask users to install them, and what is missing on which distribution
+cannot be tried here. **Dropping Qt's GTK theme**, which brings about twenty of
+them: it changes how the window looks on GNOME, for no license reason. **The
+license names from the copyright files alone:** many have no machine-readable
+form.
+
+Not covered: the small program in front of the AppImage (the AppImage project's
+runtime), which no list here names.
+
+## 0085 — The installed program keeps Matplotlib's list of fonts
+
+2026-11-30. Accepted (the user asked for a faster start before 0.4 is
+released).
+
+### Context
+
+The macOS app took eleven seconds from opening to its window, at every start.
+Almost nine of them were `system_profiler SPFontsDataType`, which Matplotlib
+runs to list the system's fonts when it has no list yet. PyInstaller gives
+Matplotlib an empty temporary folder at every start, because a program unpacked
+anew each time (PyInstaller's single file) would find paths in the list that no
+longer exist.
+
+### Decision
+
+The installed program (`packaging/launcher.py`) points Matplotlib at a folder
+of its own in the user's cache, one for each version. figscribe is a folder, not
+a single file, and the list names Matplotlib's own fonts relative to
+Matplotlib, so it survives a moved app and an AppImage, which is mounted
+somewhere else at every start. Matplotlib makes the list again when a font file
+in it is gone. If the folder cannot be made, the temporary one stays.
+
+Not Matplotlib's usual folder: a `matplotlibrc` there would change what
+figscribe draws.
+
+A font installed meanwhile is found after the next update of figscribe, or
+after the folder is deleted. figscribe has no setting for the font; this
+matters only to a style sheet that names one.
+
+The first start after installing or updating still takes as long as before,
+without a window to show for it.

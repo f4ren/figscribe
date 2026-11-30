@@ -63,6 +63,17 @@ EXPECTED = {
         "Look": ["color", "linestyle", "linewidth"],
         "More": ["alpha", "visible", "zorder"],
     },
+    "FunctionPlot": {
+        "Label and data": [
+            "label",
+            "expression",
+            "parameters",
+            "curve_range",
+            "axis",
+        ],
+        "Look": ["color", "linestyle", "linewidth"],
+        "More": ["alpha", "visible", "zorder"],
+    },
     "ShadedSpan": {
         "Label and data": ["label", "orientation", "start", "end", "axis"],
         "Look": ["color", "alpha"],
@@ -75,6 +86,12 @@ EXPECTED = {
             "linestyle",
             "linewidth",
             "extend_curve",
+            "curve_range",
+            "curve_to_limits",
+            "mark_extrapolated",
+            "extrapolated_linestyle",
+            "extrapolated_color",
+            "extrapolated_linewidth",
             "outside_as_left_out",
         ],
         "More": ["alpha", "visible", "zorder"],
@@ -158,6 +175,7 @@ def test_a_legend_entry_is_called_that_everywhere(qtbot, project_file) -> None:
     for name in (
         "ReferenceLine",
         "ShadedSpan",
+        "FunctionPlot",
         "FitCurve",
         "Histogram",
         "AllanDeviationPlot",

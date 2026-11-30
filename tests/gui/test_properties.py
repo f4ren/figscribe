@@ -709,8 +709,12 @@ def test_the_basic_settings_come_first_the_rest_under_more(
     assert fields["Units and rows"] == [
         "x_conversion",
         "y_conversion",
+        "normalize",
         "x_range",
+        "baseline",
+        "smoothing",
         "reduction",
+        "peaks",
     ]
     assert fields["Left-out points"] == [
         "left_out_color",
@@ -729,10 +733,15 @@ def test_the_basic_settings_come_first_the_rest_under_more(
     assert fields["Text"] == [
         "font_size",
         "unit_format",
+        "decimal_comma",
         "align_labels",
         "panel_labels",
     ]
-    assert fields["Ticks and frame"] == ["tick_direction", "ticks_all_sides"]
+    assert fields["Ticks and frame"] == [
+        "tick_direction",
+        "open_frame",
+        "ticks_all_sides",
+    ]
     assert fields["Widths and lengths"] == [
         "frame_width",
         "tick_width",
@@ -835,6 +844,9 @@ def test_the_panel_follows_what_the_settings_are_for(
         "grid_color",
         "grid_linewidth",
         "grid_linestyle",
+        "grid_minor_color",
+        "grid_minor_linewidth",
+        "grid_minor_linestyle",
     ]
     assert fields["Place in layout"] == ["row", "col", "rowspan", "colspan"]
     assert "More" not in fields

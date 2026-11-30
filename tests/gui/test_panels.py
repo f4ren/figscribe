@@ -52,6 +52,7 @@ def test_an_inset_from_the_context_menu(window: MainWindow) -> None:
         "Add panel below",
         "Add inset",
         "Add note…",
+        "Add function…",
         "Add line or range",
         "Same x range in all panels",
         "Same y range in all panels",
@@ -75,6 +76,7 @@ def test_an_inset_from_the_context_menu(window: MainWindow) -> None:
     insets_menu = window.outline.context_menu(inset.id)
     assert _menu_texts(insets_menu) == [
         "Add note…",
+        "Add function…",
         "Add line or range",
         "Delete panel",
     ]
@@ -111,7 +113,11 @@ def test_removing_a_data_file_asks_what_goes_with_it(window: MainWindow) -> None
     asked = []
     window.ask = lambda title, question: asked.append(question) or False
     menu = window.outline.context_menu(source.id)
-    assert _menu_texts(menu) == [reveal.reveal_label(), "Remove data file"]
+    assert _menu_texts(menu) == [
+        reveal.reveal_label(),
+        "Use another file…",
+        "Remove data file",
+    ]
     menu.actions()[-1].trigger()
     assert "scan.csv" in asked[0] and "measurement" in asked[0]
     assert document.project.sources == [source]  # "No" keeps everything

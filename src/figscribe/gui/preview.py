@@ -56,10 +56,13 @@ from figscribe.commands import (
     copy_style,
     drawing_order,
     find,
+    set_breaks,
     to_front,
 )
 from figscribe.fit import FitError, set_left_out
 from figscribe.gui import theme
+from figscribe.gui.breaks import break_entries
+from figscribe.gui.dates import axis_on_dates, date_label
 from figscribe.gui.document import Document, axis_id, split_axis
 from figscribe.gui.errors import explain
 from figscribe.gui.inplace import Editable, open_editor
@@ -76,6 +79,7 @@ from figscribe.gui.resize import (
     ratios,
 )
 from figscribe.model import Annotation
+from figscribe.model.breaks import effective_breaks
 from figscribe.model.validate import FIT_TARGETS
 from figscribe.render import render
 from figscribe.render.figure import MM_PER_INCH, RIGHT, style_context
@@ -137,6 +141,8 @@ class Preview(QWidget):
     """The zoomed or panned view changed, or was dropped."""
     fit_requested = Signal(str)
     """Fit the plot with this id, from its menu; the window asks how."""
+    function_requested = Signal(str)
+    """Draw a function in the panel with this id."""
     same_range_requested = Signal(str, str)
     """Give every panel the range this panel shows on an axis: (panel id,
     "x" or "y"), from its menu."""
@@ -242,6 +248,12 @@ class Preview(QWidget):
         self._settle.start()
 
     def _ticks_hold(self, model) -> bool:
+        if any(
+            effective_breaks(model, i, name)
+            for i in range(len(model.axes))
+            for name in ("x", "y")
+        ):
+            return False  # their ticks are placed one by one: draw anew
         for axes in model.axes:
             for gid, name, spec in (
                 (axes.id, "x", axes.x),
@@ -791,6 +803,7 @@ class Preview(QWidget):
                 menu.addSeparator()
             self._marking_entries(menu, ax, point)
             self._range_entries(menu, ax)
+            self._break_entries(menu, ax, point)
         return menu if menu.actions() else None
 
     def _arrow_entries(self, menu: QMenu, point: QPointF) -> None:
@@ -932,12 +945,25 @@ class Preview(QWidget):
         }
         for _, kind, orientation in ENTRIES:
             at, shown, scale, name = places[orientation]
-            made = marking(kind, orientation, *sorted(shown), log=scale == "log", at=at)
+            dates = axis_on_dates(
+                self.document.project, ax.get_gid().removesuffix("#right"), name
+            )
+            made = marking(
+                kind,
+                orientation,
+                *sorted(shown),
+                log=scale == "log",
+                at=at,
+                dates=dates,
+            )
             if kind == "refline":
-                text = f"{orientation.capitalize()} line at {name} = {made.at:g}"
+                where = date_label(made.at) if dates else f"{made.at:g}"
+                text = f"{orientation.capitalize()} line at {name} = {where}"
             else:
                 text = f"Shade {'an' if name == 'x' else 'a'} {name} range here"
             menu.addAction(text, lambda m=made: self._add_marking(ax.get_gid(), m))
+        panel = ax.get_gid()
+        menu.addAction("Add function…", lambda: self.function_requested.emit(panel))
 
     def _range_entries(self, menu: QMenu, ax) -> None:
         """Give all panels the range of the panel `ax`, when there are others."""
@@ -953,6 +979,30 @@ class Preview(QWidget):
                 f"Same {field} range in all panels",
                 lambda f=field: self.same_range_requested.emit(panel.id, f),
             )
+
+    def _break_entries(self, menu: QMenu, ax, point: QPointF) -> None:
+        """Cut an empty stretch of the data out of an axis of the panel `ax`,
+        the one clicked in if the click is in one, or take its breaks out."""
+        axes_id = ax.get_gid()
+        spot = ax.transData.inverted().transform(self._to_display(point))
+        entries = break_entries(self.document, axes_id, spot=tuple(spot))
+        if entries:
+            menu.addSeparator()
+        for text, field, breaks in entries:
+            menu.addAction(
+                text,
+                lambda f=field, b=breaks: self.set_axis_breaks(axes_id, f, b),
+            )
+
+    def set_axis_breaks(self, axes_id: str, field: str, breaks: list) -> None:
+        """Give an axis these breaks, as a menu asks."""
+        self.drop_view([a.id for a in self.document.figure.axes])
+        try:
+            self.document.push(
+                set_breaks(self.document.project, axes_id, field, breaks)
+            )
+        except CommandError as exc:
+            self.show_error("Cannot break the axis", str(exc))
 
     def _add_marking(self, axes_id: str, made) -> None:
         self.document.push(add(axes_id, made))
@@ -1074,6 +1124,8 @@ class Preview(QWidget):
             for text in ax.texts:
                 if text.get_gid() and text.get_visible() and text.contains(event)[0]:
                     note = find(project, text.get_gid())
+                    if not isinstance(note, Annotation):
+                        continue  # the x written at a peak of a plot
                     return self._editable(text, note.id, ("text",), note.text, True)
             legend = ax.get_legend()
             if legend is not None and legend.get_visible():
@@ -1173,6 +1225,8 @@ class Preview(QWidget):
             note = find(self.document.project, note_id)
         except CommandError:
             return
+        if not isinstance(note, Annotation):
+            return
         found = [
             (ax, t)
             for ax in _all_axes(self._figure)
@@ -1194,9 +1248,21 @@ class Preview(QWidget):
         event = MouseEvent("button_press_event", self._figure.canvas, x, y)
         for ax in _all_axes(self._figure):
             for text in ax.texts:
-                if text.get_gid() and text.get_visible() and text.contains(event)[0]:
+                if (
+                    text.get_gid()
+                    and text.get_visible()
+                    and text.contains(event)[0]
+                    and self._is_note(text.get_gid())
+                ):
                     return text
         return None
+
+    def _is_note(self, oid: str) -> bool:
+        """Whether `oid` is a note: the x written at a peak carries its plot's."""
+        try:
+            return isinstance(find(self.document.project, oid), Annotation)
+        except CommandError:
+            return False
 
     def _legend_at(self, point: QPointF):
         x, y = self._to_display(point)

@@ -11,6 +11,7 @@ import math
 
 import numpy as np
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (
     QButtonGroup,
     QCheckBox,
@@ -23,6 +24,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLineEdit,
     QPushButton,
+    QScrollArea,
     QSpinBox,
     QVBoxLayout,
     QWidget,
@@ -74,11 +76,16 @@ class FitDialog(QDialog):
         residuals_default: bool = False,
         parent=None,
         fit: FitCurve | None = None,
+        x_limits: tuple[float, float] | None = None,
     ):
-        """With `fit`, the dialog opens on that fit as it is, to change it."""
+        """With `fit`, the dialog opens on that fit as it is, to change it.
+        `x_limits` is the range typed on the plot's x axis, if one is."""
         super().__init__(parent)
         self.target = target
         self.existing = fit
+        self.x_limits = x_limits
+        self._exact: dict[QLineEdit, tuple[str, float | None]] = {}
+        """The fields filled from a stored value, as they were shown."""
         # In the units the plot shows, as the parameters will be read.
         self.shown = shown = plot_data(target, data)
         self.x, self.y = shown.x, shown.y
@@ -114,6 +121,15 @@ class FitDialog(QDialog):
             end.editingFinished.connect(self._range_changed)
         self.extend = QCheckBox("Draw the curve across all the data")
         self.extend.setToolTip("Otherwise the curve spans only the fit range.")
+        self.curve_low, self.curve_high = _bound("automatic"), _bound("automatic")
+        for end in (self.curve_low, self.curve_high):
+            end.setToolTip(
+                "Where the curve is drawn; it may reach beyond the data, to "
+                "extrapolate. The fit does not change."
+            )
+            end.editingFinished.connect(self._curve_changed)
+        self.to_limits = QCheckBox("To the axis limits")
+        self.to_limits.toggled.connect(self._curve_changed)
         self.outside = QCheckBox("Draw the points outside like left-out ones")
         self.outside.setToolTip(
             "In the left-out color and marker of the plot; they stay in the plot."
@@ -162,11 +178,12 @@ class FitDialog(QDialog):
         self.buttons.rejected.connect(self.reject)
 
         self._layout()
-        self.resize(820, 560)
+        self._enable_curve()
         if fit is None:
             self.models.button(0).setChecked(True)
         else:
             self._show_fit(fit)
+        self.resize(820, self._height_for(screen_room()))  # once its rows are there
 
     # --- layout ---------------------------------------------------------------
 
@@ -226,6 +243,13 @@ class FitDialog(QDialog):
         span.addWidget(self.extend)
         self._details.addRow(_caption("Fit x from"), span)
         self._details.addRow(_caption(""), self.outside)
+        reach = QHBoxLayout()
+        reach.setSpacing(8)
+        reach.addWidget(self.curve_low, 1)
+        reach.addWidget(label("to", "caption"))
+        reach.addWidget(self.curve_high, 1)
+        reach.addWidget(self.to_limits)
+        self._details.addRow(_caption("Draw curve from"), reach)
         self._start_form.setHorizontalSpacing(12)
         card = QFrame()
         card.setObjectName("card")
@@ -263,10 +287,24 @@ class FitDialog(QDialog):
         right.addWidget(self.residuals)
         right.addStretch(1)
 
+        # The model list and the buttons stay; the settings scroll when the
+        # window is too small for them (a polynomial has up to ten parameters).
+        self._settings = QWidget()
+        self._settings.setObjectName("fitSettings")
+        self._settings.setLayout(right)
+        self.scroll = QScrollArea()
+        self.scroll.setObjectName("fitScroll")
+        self.scroll.setWidget(self._settings)
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+
         middle = QHBoxLayout()
         middle.setSpacing(0)
         middle.addWidget(left)
-        middle.addLayout(right, 1)
+        middle.addWidget(self.scroll, 1)
+        self._middle = middle
+        self._aside = left
 
         bottom = QHBoxLayout()
         bottom.setContentsMargins(24, 12, 24, 16)
@@ -282,6 +320,15 @@ class FitDialog(QDialog):
         layout.addWidget(_rule())
         layout.addLayout(bottom)
 
+    def _height_for(self, room: int) -> int:
+        """The height that shows every setting without scrolling, or all the
+        room there is."""
+        around = self.layout().sizeHint().height() - self._middle.sizeHint().height()
+        middle = max(
+            self._settings.sizeHint().height(), self._aside.sizeHint().height()
+        )
+        return max(self.minimumSizeHint().height(), min(around + middle, room))
+
     def _show_fit(self, fit: FitCurve) -> None:
         """Fill the dialog from a fit that is there; Add becomes Update."""
         ok = self.buttons.button(QDialogButtonBox.StandardButton.Ok)
@@ -290,9 +337,16 @@ class FitDialog(QDialog):
         self.label.setText(fit.label or "")
         self.label.setModified(True)  # not replaced by the model's name
         if fit.fit_range is not None:
-            self.range_low.setText(f"{fit.fit_range[0]:.6g}")
-            self.range_high.setText(f"{fit.fit_range[1]:.6g}")
+            self._show(self.range_low, fit.fit_range[0])
+            self._show(self.range_high, fit.fit_range[1])
         self.extend.setChecked(fit.extend_curve)
+        if fit.curve_range is not None:
+            self._show(self.curve_low, fit.curve_range[0])
+            self._show(self.curve_high, fit.curve_range[1])
+        self.to_limits.blockSignals(True)
+        self.to_limits.setChecked(fit.curve_to_limits)
+        self.to_limits.blockSignals(False)
+        self._enable_curve()
         self.outside.setChecked(fit.outside_as_left_out)
         if isinstance(fit.model, ExpressionFit):
             self.expression.setText(fit.model.expression)
@@ -306,11 +360,11 @@ class FitDialog(QDialog):
         self.choose(key)  # fills the start values with guesses, and fits
         for name, line in self.start.items():
             if name in fit.initial_values:
-                line.setText(f"{fit.initial_values[name]:.6g}")
+                self._show(line, fit.initial_values[name])
                 line.setModified(True)  # the user's, as before
             low, high = fit.parameter_bounds.get(name, (None, None))
-            self.lower[name].setText("" if low is None else f"{low:.6g}")
-            self.upper[name].setText("" if high is None else f"{high:.6g}")
+            self._show(self.lower[name], low)
+            self._show(self.upper[name], high)
             box = self.fixed[name]
             box.blockSignals(True)
             box.setChecked(name in fit.fixed)
@@ -404,12 +458,68 @@ class FitDialog(QDialog):
         if not all(texts):
             raise FitError("enter both ends of the fit range, or neither")
         try:
-            low, high = (number(text) for text in texts)
+            low, high = map(self._number, (self.range_low, self.range_high))
         except ValueError as exc:
             raise FitError(f"the fit range: {exc}") from None
         if not low < high:
             raise FitError("the lower end of the fit range is not below the upper")
         return low, high
+
+    def _show(self, line: QLineEdit, value: float | None) -> None:
+        """Write a stored value into a field, six digits of it."""
+        text = "" if value is None else _shown(value)
+        line.setText(text)
+        self._exact[line] = (text, value)
+
+    def _number(self, line: QLineEdit) -> float:
+        """What the field says; a stored value still shown as it was keeps all
+        its digits."""
+        text = line.text().strip()
+        shown, value = self._exact.get(line, (None, None))
+        return value if value is not None and text == shown else number(text)
+
+    def curve_range(self) -> tuple[float, float] | None:
+        """The typed range to draw the curve over; None to follow the data."""
+        texts = [self.curve_low.text().strip(), self.curve_high.text().strip()]
+        if not any(texts):
+            return None
+        try:
+            if not all(texts):
+                raise FitError("enter both ends of the curve's range, or neither")
+            try:
+                low, high = map(self._number, (self.curve_low, self.curve_high))
+            except ValueError as exc:
+                raise FitError(f"the curve's range: {exc}") from None
+            if not low < high:
+                raise FitError("the lower end of the curve is not below the upper")
+        except FitError:
+            if self.curve_low.isEnabled():
+                raise
+            return None  # the curve goes to the axis limits meanwhile
+        return low, high
+
+    def _enable_curve(self) -> None:
+        """Grey out what has no effect, and say what the box would do."""
+        checked = self.to_limits.isChecked()
+        to_limits = checked and self.x_limits is not None
+        for end in (self.curve_low, self.curve_high):
+            end.setEnabled(not to_limits)
+        typed = self.curve_low.text().strip() or self.curve_high.text().strip()
+        self.extend.setEnabled(not (to_limits or typed))
+        self.to_limits.setEnabled(checked or self.x_limits is not None)
+        if self.x_limits is None:
+            tip = (
+                "No range is typed on the x axis. With one typed, the curve can "
+                "reach to its ends."
+            )
+        else:
+            low, high = self.x_limits
+            tip = f"The curve reaches to the typed x range, {low:g} to {high:g}."
+        self.to_limits.setToolTip(tip)
+
+    def _curve_changed(self) -> None:
+        self._enable_curve()
+        self.refit()
 
     def _used(self, pending: bool = True):
         """x, y and y errors of the points the fit uses: in range, not left out
@@ -529,9 +639,8 @@ class FitDialog(QDialog):
                 ("lower", self.lower[name]),
                 ("upper", self.upper[name]),
             ):
-                text = line.text().strip()
                 try:
-                    ends.append(number(text) if text else None)
+                    ends.append(self._number(line) if line.text().strip() else None)
                 except ValueError as exc:
                     raise FitError(f"the {side} bound of {name}: {exc}") from None
             if ends != [None, None]:
@@ -542,7 +651,7 @@ class FitDialog(QDialog):
         values = {}
         for name, line in self.start.items():
             try:
-                values[name] = number(line.text())
+                values[name] = self._number(line)
             except ValueError as exc:
                 raise FitError(f"the start value of {name}: {exc}") from None
         return values
@@ -556,6 +665,7 @@ class FitDialog(QDialog):
             model = self.model()
             self._guesses_within(self.bounds())
             self.fit_range()  # refused here with its own message
+            self.curve_range()
             x, y, yerr = self._used()
             self.points.setText(self._count(len(x)))
             result = run_fit(
@@ -579,7 +689,7 @@ class FitDialog(QDialog):
     def _doubt(result) -> str:
         """What a usable result still lacks: convergence or uncertainties."""
         if not result.converged:
-            return "The fit did not converge."
+            return "The fit did not converge; no curve is drawn for it."
         unknown = [
             GREEK.get(name, name)
             for name, error in result.uncertainties.items()
@@ -627,6 +737,8 @@ class FitDialog(QDialog):
             parameter_bounds=self.bounds(),
             fit_range=self.fit_range(),
             extend_curve=self.extend.isChecked(),
+            curve_range=self.curve_range(),
+            curve_to_limits=self.to_limits.isChecked(),
             outside_as_left_out=self.outside.isChecked(),
             result=self.result,
             label=self.label.text().strip() or None,
@@ -662,6 +774,10 @@ class FitDialog(QDialog):
         self._result_grid.setColumnStretch(1, 1)
 
 
+def _shown(value: float) -> str:
+    return f"{value:.6g}"
+
+
 def _bound(placeholder: str) -> QLineEdit:
     line = QLineEdit()
     line.setPlaceholderText(placeholder)
@@ -686,6 +802,13 @@ def _clear(grid: QGridLayout) -> None:
             widget.hide()
             widget.setParent(None)
             widget.deleteLater()
+
+
+def screen_room() -> int:
+    """The height of the screen the dialog may take: what the system leaves,
+    less the title bar and some air. A function, so a test can say otherwise."""
+    screen = QGuiApplication.primaryScreen()
+    return screen.availableGeometry().height() - 80 if screen else 560
 
 
 def _rule() -> QFrame:

@@ -63,20 +63,42 @@ Common set_field paths (get_schema has all of them):
 "col", "all"), `layout.share_y` ("none", "row", "all"), `tick_direction` \
 ("in", "out", "inout"), `ticks_all_sides`, `frame_width`, `tick_width`, \
 `tick_length`, `minor_tick_width`, `minor_tick_length` (all in pt), \
+`decimal_comma` (1,5 along every axis and color bar), \
 `panel_labels` (letters (a), (b) on the panels: {"style": "(a)", "bold": \
 false}; null removes them)
+- function (insert an artist of kind "function"): `expression` (a formula \
+in x), `parameters` (a value for each other name), `curve_range`
+- fit: `curve_range` ([lower, upper] of x, may reach beyond the data), \
+`curve_to_limits` (the curve reaches to the typed `x.limits`), \
+`mark_extrapolated` (on: drawn differently beyond the data), \
+`extrapolated_linestyle` ("--"), `extrapolated_color`, \
+`extrapolated_linewidth`
 - panel (axes): `title`, `grid`, `grid_color`, `grid_linewidth`, \
-`grid_linestyle`, `x.label`, `x.unit`, \
+`grid_linestyle`, `grid_which` ("major", "minor", "both"), \
+`grid_minor_color`, `grid_minor_linewidth`, `grid_minor_linestyle`, \
+`x.label`, `x.unit`, \
 `x.scale` ("linear", "log", "symlog"), `x.limits` ([min, max]), `x.major_step`, \
 `x.minor_divisions` (4 minor ticks between majors = 5), `x.prefix` ("k" \
-shows Hz values as kHz; limits and steps stay in Hz), the same for `y`, \
+shows Hz values as kHz; limits and steps stay in Hz), `x.number_format` \
+("auto", "fixed", "scientific") with `x.decimals`, `x.breaks` ([[21, 418]] \
+cuts that stretch out of a linear axis; set it on every panel sharing the \
+axis), the same for `y`, \
 `legend.location` ("upper left", "lower right", …), `legend.frame`, \
 `legend.visible`, `y_right` (an axis object such as {"label": "dU"}; null \
 removes it)
 - plot: `color`, `label` (legend entry), `marker`, `markersize`, \
 `linestyle`, `linewidth`, `capsize`, `axis` ("left" or "right"), and \
 for error bars `band` (the y errors as a shaded band: {"alpha": 0.25}; null \
-draws bars); `reduction` draws fewer points of a line, points or error bar \
+draws bars); `smoothing` smooths the y values of a line, points or error \
+bar plot ({"method": "savgol", "window": 11, "order": 3} or {"method": \
+"moving", "window": 5}; the window is odd; null draws them as they are); \
+`normalize` ("max" or "area", null) divides them after smoothing; \
+`baseline` is subtracted before both ({"shape": "linear", "ranges": [[0, 5], \
+[15, 20]]}; "constant" or "polynomial" with "degree"; ranges in shown x, none \
+for every point); `peaks` marks the peaks with their x ({} for the defaults; \
+"prominence" in the shown y unit, "distance" in points, "dips", "labels", \
+"decimals"); \
+`reduction` draws fewer points of a line, points or error bar \
 plot ({"method": "mean", "count": 10}; "median", "every" or "interval" with \
 "width" in x; null draws every row)
 New plots: insert into a panel's "artists" with "kind" line, scatter, \

@@ -121,6 +121,8 @@ QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled {{
     background: {GROUND}; border-color: {BORDER}; color: #A0A0A6;
 }}
 QLabel:disabled, QLabel#caption:disabled {{ color: #B4B4B9; }}
+QCheckBox:disabled {{ color: #B4B4B9; }}
+QDoubleSpinBox:disabled {{ background: {SUBTLE}; color: #A0A0A6; }}
 QToolButton:disabled {{ color: #A0A0A6; border-color: {BORDER}; }}
 QComboBox::drop-down {{ border: 0; width: 22px; }}
 QSpinBox::up-button, QSpinBox::down-button {{ width: 0; border: 0; }}
@@ -184,6 +186,8 @@ QPushButton#crumb {{
 QPushButton#crumb:hover {{ text-decoration: underline; }}
 
 QScrollArea {{ border: 0; background: {SURFACE}; }}
+QScrollArea#fitScroll, QWidget#fitSettings {{ background: {SURFACE}; }}
+QScrollArea#columnScroll, QWidget#columnRows {{ background: {SURFACE}; }}
 
 QScrollArea#startPage, QWidget#startBody {{ background: {GROUND}; }}
 QWidget#startHeader {{ background: {SURFACE}; border-bottom: 1px solid {BORDER}; }}
@@ -225,7 +229,7 @@ QToolButton#pill {{
 QToolButton#pill:hover {{ background: {SUBTLE}; }}
 QPushButton#modelChoice {{
     background: {SURFACE}; border: 1px solid {BORDER}; border-radius: 8px;
-    padding: 8px 12px; text-align: left;
+    padding: 8px 12px; text-align: left; color: {INK};
 }}
 QPushButton#modelChoice:checked {{
     background: {ACCENT_SOFT}; border-color: {ACCENT}; font-weight: 500;
@@ -253,6 +257,8 @@ QLabel#plotPreview {{
 QTableWidget#dataTable {{
     border: 1px solid {BORDER}; border-radius: 10px; gridline-color: #F0F0EB;
 }}
+QTreeWidget#dataTree {{ border: 1px solid {BORDER}; border-radius: 10px; }}
+QTreeWidget#dataTree::item {{ height: 24px; }}
 QHeaderView::section {{
     background: {GROUND}; border: 0; border-bottom: 1px solid {BORDER};
     padding: 6px 10px; font-weight: 600;
@@ -381,6 +387,10 @@ _ICONS = {
     "histogram": '<path d="M2 14 V9 H5 V5 H8 V7 H11 V10 H14 V14 Z" fill="{c}"/>',
     "refline": '<path d="M8 1.5 V14.5" stroke="{c}" stroke-width="1.6" '
     'stroke-dasharray="3 2"/>',
+    # A curve through axes: a function, drawn from its formula.
+    "function": '<path d="M2 1.5 V14 H14.5" stroke="{c}" stroke-width="1.2" '
+    'fill="none"/><path d="M3 12 C6 12 6 3.5 8.5 3.5 C11 3.5 11 10 14 10" '
+    'stroke="{c}" stroke-width="1.6" fill="none" stroke-linecap="round"/>',
     "span": '<rect x="4.5" y="1.5" width="7" height="13" fill="{c}" opacity="0.4"/>',
     "image": '<rect x="2" y="2" width="12" height="12" fill="{c}" opacity="0.35"/>'
     '<rect x="2" y="2" width="6" height="6" fill="{c}"/>',
@@ -434,6 +444,7 @@ ARTIST_ICONS = {
     "allan": "allan",
     "refline": "refline",
     "span": "span",
+    "function": "function",
 }
 
 

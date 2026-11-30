@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -25,6 +26,8 @@ from figscribe.model import (
     ExpressionFit,
     Figure,
     FitCurve,
+    FitModel,
+    FitResult,
     Project,
     ResidualPlot,
 )
@@ -50,6 +53,8 @@ def refit(project: Project, fit_id: str, data: DataProvider) -> Macro:
             f"the fit's target is a {target.kind!r}, which has no x and y data"
         )
 
+    if why := dates_refuse_a_fit(target, data):
+        raise FitError(why)
     # In the units the plot shows, so that the parameters are read off its axes.
     shown = plot_data(target, data)
     used = fitted_points(shown, getattr(target, "left_out", ()), fit.fit_range)
@@ -82,6 +87,8 @@ EDITABLE = (
     "parameter_bounds",
     "fit_range",
     "extend_curve",
+    "curve_range",
+    "curve_to_limits",
     "outside_as_left_out",
     "result",
     "label",
@@ -125,18 +132,84 @@ def set_left_out(
     staging = project.model_copy(deep=True)
     steps = [SetField(plot_id, ("left_out",), rows)]
     steps[0].apply(staging)
+    # Imported here: the processing builds on the fits.
+    from figscribe.units import check_computable
+
+    check_computable(staging, plot_id, data)
     fits = [
-        artist.id
+        artist
         for figure in staging.figures
         for axes in figure.axes
         for artist in axes.artists
         if isinstance(artist, FitCurve) and artist.target == plot_id
     ]
-    for fit_id in fits:
-        again = refit(staging, fit_id, data)
-        again.apply(staging)
-        steps += again.steps
+    for fit in fits:
+        steps += refit_in_edit(project, staging, fit, data)
     return Macro(description, steps)
+
+
+def keeps(model: FitModel, before: FitResult | None, result: FitResult) -> bool:
+    """Whether a fit of `model` run again on its own, not asked for, may keep
+    `result` after having had `before`: it must have converged.
+
+    An own formula starts from values of before the change, from which
+    curve_fit may stop where it started and call that converged: the data must
+    also decide its parameters as much as before. A predefined model is guessed
+    from the data, and its parameters may depend on each other so strongly that
+    they have no uncertainties, though the curve fits."""
+    if not result.converged:
+        return False
+    if model.kind == "predefined" or _decided(result):
+        return True
+    return before is not None and before.converged and not _decided(before)
+
+
+def _decided(result: FitResult) -> bool:
+    return all(map(math.isfinite, result.uncertainties.values()))
+
+
+def refit_in_edit(
+    project: Project,
+    staging: Project,
+    fit: FitCurve,
+    data: DataProvider,
+    may_fail: bool = False,
+) -> list:
+    """Fit `fit` again as part of an edit of `project` that `staging` holds
+    already, apply the change to `staging` and return its steps. A FitError
+    refuses the edit, unless the fit `may_fail`, or draws nothing anyway: it
+    did not converge, or has no result and could not be fitted before the edit
+    either. Where it fails, or its result may not be kept, it is left not
+    fitted."""
+    original = _get(project, fit.id)  # for the result it drew before the edit
+    try:
+        again = refit(staging, fit.id, data)
+    except FitError:
+        if fit.result is None:  # not run yet: could it have been?
+            loses = _can_be_fitted(project, fit.id, data)
+        else:
+            loses = fit.drawn_result() is not None
+        if loses and not may_fail:
+            raise
+        again = None
+    if again is not None:
+        result = next(s for s in again.steps if s.path == ("result",)).value
+        if keeps(fit.model, original.drawn_result(), result):
+            again.apply(staging)
+            return again.steps
+    if fit.result is None:
+        return []
+    step = SetField(fit.id, ("result",), None)
+    step.apply(staging)
+    return [step]
+
+
+def _can_be_fitted(project: Project, fit_id: str, data: DataProvider) -> bool:
+    try:
+        again = refit(project, fit_id, data)
+    except (FitError, ValueError, KeyError, IndexError):
+        return False
+    return next(s for s in again.steps if s.path == ("result",)).value.converged
 
 
 @dataclass(frozen=True)
@@ -155,14 +228,31 @@ class Residuals:
     """Its data row, counted from 0."""
 
 
+def dates_refuse_a_fit(target, data: DataProvider) -> str | None:
+    """Why `target` cannot be fitted as it shows its data: dates, whose
+    parameters would mean nothing (decision 0082)."""
+    for name in ("x", "y"):
+        ref = getattr(target, name, None)
+        if ref is None or getattr(target, f"{name}_conversion") is not None:
+            continue
+        if np.asarray(data(ref)).dtype.kind == "M":
+            return (
+                f"there is no fit to dates; show {name} as the time since the "
+                "start instead"
+            )
+    return None
+
+
 def residuals(project: Project, fit_id: str, data: DataProvider) -> Residuals | None:
     """The residuals of a fit that has been run; None before."""
     fit = _get(project, fit_id)
-    if not isinstance(fit, FitCurve) or fit.result is None:
+    if not isinstance(fit, FitCurve) or fit.drawn_result() is None:
         return None
     if not set(parameter_names(fit.model)) <= set(fit.result.parameters):
         return None  # a result from a file that lacks some parameters
     target = _get(project, fit.target)
+    if dates_refuse_a_fit(target, data):
+        return None
     shown = plot_data(target, data)
     x, y = shown.x, shown.y
     used = fitted_points(shown, getattr(target, "left_out", ()), fit.fit_range)

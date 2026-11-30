@@ -10,13 +10,16 @@ import numpy as np
 from figscribe.commands import History
 from figscribe.fit import add_fit, refit
 from figscribe.io import csv_source, load_data
+from figscribe.io.hdf5file import hdf5_source
 from figscribe.io.numpyfile import numpy_source
+from figscribe.io.sheetfile import sheet_source
 from figscribe.model import (
     AllanDeviationPlot,
     Annotation,
     ArrayRef,
     Axes,
     AxisSpec,
+    Baseline,
     Colorbar,
     ColorMesh,
     ColumnRef,
@@ -25,6 +28,7 @@ from figscribe.model import (
     ErrorbarPlot,
     Figure,
     FitCurve,
+    FunctionPlot,
     GridLayout,
     Histogram,
     ImagePlot,
@@ -32,6 +36,7 @@ from figscribe.model import (
     Legend,
     LinePlot,
     PanelLabels,
+    Peaks,
     PredefinedFit,
     Project,
     Reduction,
@@ -39,8 +44,11 @@ from figscribe.model import (
     ResidualPlot,
     ScatterPlot,
     ShadedSpan,
+    Smoothing,
     dumps,
 )
+from tests.hdf5files import write_h5
+from tests.sheetfiles import write_ods
 
 
 def build(folder: Path) -> Path:
@@ -74,6 +82,22 @@ def build(folder: Path) -> Path:
     xs = numpy_source(folder / "map.npz", folder, array="x")
     ys = numpy_source(folder / "map.npz", folder, array="y")
 
+    # A spreadsheet, for the settings of how it is read.
+    write_ods(
+        folder / "book.ods",
+        {
+            "run 1": [["t", "U"], ["s", "V"], [1, "1,5"], [2, 3]],
+            "run 2": [["t", "U"], ["s", "V"], [3, 4], [4, 5]],
+        },
+    )
+    book = sheet_source(
+        folder / "book.ods", folder, header_row=0, skip_rows=1, decimal=","
+    )
+
+    # An HDF5 file, for the choice of its datasets.
+    write_h5(folder / "run.h5", {"run1/t": [1.0, 2, 3], "run2/t": [1.0, 2]})
+    run = hdf5_source(folder / "run.h5", folder, dataset="/run1")
+
     def col(name: str) -> ColumnRef:
         return ColumnRef(source=scan.id, column=name)
 
@@ -83,6 +107,10 @@ def build(folder: Path) -> Path:
     a = Axes(
         title="Scan",
         grid=True,
+        grid_which="both",
+        grid_minor_color="silver",
+        grid_minor_linewidth=0.3,
+        grid_minor_linestyle=":",
         x=AxisSpec(label="t", unit="s"),
         y=AxisSpec(label="U", unit="V"),
         y_right=AxisSpec(label="T", unit="K"),
@@ -107,6 +135,15 @@ def build(folder: Path) -> Path:
             ),
             LinePlot(x=col("t"), y=col("T"), axis="right", label="temperature"),
             Annotation(text="peak", position=(2.0, 5.0), arrow_to=(2.5, 6.0)),
+            LinePlot(
+                x=col("t"),
+                y=col("U"),
+                label="smoothed",
+                baseline=Baseline(ranges=[(0.0, 10.0)]),
+                peaks=Peaks(prominence=0.05),
+                smoothing=Smoothing(window=5),
+                normalize="max",
+            ),
             ErrorbarPlot(
                 x=col("t"),
                 y=col("U"),
@@ -125,6 +162,17 @@ def build(folder: Path) -> Path:
             AllanDeviationPlot(values=col("U"), label="stability"),
             ReferenceLine(at=5.0, label="mean"),
             ShadedSpan(start=3.0, end=4.0, label="band"),
+            FunctionPlot(
+                expression="a * x",
+                parameters={"a": 2.0},
+                curve_range=(1.0, 4.0),
+                label="theory",
+            ),
+            LinePlot(
+                x=ColumnRef(source=book.id, column="t"),
+                y=ColumnRef(source=book.id, column="U"),
+                label="sheet",
+            ),
         ],
     )
     c = Axes(
@@ -170,12 +218,17 @@ def build(folder: Path) -> Path:
         panel_labels=PanelLabels(),
         axes=[a, b, c, d, e],
     )
-    sources = [scan, grid, background, xs, ys]
+    sources = [scan, grid, background, xs, ys, book, run]
     project = Project(sources=sources, figures=[figure])
 
     history = History(project)
     fit = FitCurve(
-        target=errorbars.id, model=PredefinedFit(name="linear"), fit_range=(0.5, 3.5)
+        target=errorbars.id,
+        model=PredefinedFit(name="linear"),
+        fit_range=(0.5, 3.5),
+        curve_range=(0.0, 4.5),
+        extrapolated_color="gray",
+        extrapolated_linewidth=0.8,
     )
     history.push(add_fit(project, fit))
     history.push(refit(project, fit.id, load_data(project, folder)))

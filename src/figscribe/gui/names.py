@@ -5,7 +5,8 @@ from __future__ import annotations
 import math
 from string import ascii_uppercase
 
-from figscribe.model import Axes, Figure, FitCurve
+from figscribe.gui.dates import date_label, places_on_dates
+from figscribe.model import Axes, Figure, FitCurve, Project
 
 KIND_NAMES = {
     "line": "Line",
@@ -19,6 +20,7 @@ KIND_NAMES = {
     "residual": "Residuals of the fit",
     "annotation": "Note",
     "refline": "Reference line",
+    "function": "Function",
     "span": "Shaded range",
 }
 
@@ -68,6 +70,10 @@ FIELD_NAMES = {
     "height_mm": "Height (mm)",
     "dpi": "PNG resolution (dpi)",
     "unit_format": "Units in labels",
+    "decimal_comma": "Decimal comma",
+    "number_format": "Number format",
+    "breaks": "Breaks",
+    "decimals": "Decimals",
     "stylesheet": "Style sheet",
     "font_size": "Font size (pt)",
     "title_size": "Title size (pt)",
@@ -80,6 +86,9 @@ FIELD_NAMES = {
     "grid_color": "Grid color",
     "grid_linewidth": "Grid line width (pt)",
     "grid_linestyle": "Grid line style",
+    "grid_minor_color": "Minor grid color",
+    "grid_minor_linewidth": "Minor grid width (pt)",
+    "grid_minor_linestyle": "Minor grid style",
     "zero_line": "Zero line",
     "zero_color": "Zero line color",
     "zero_linewidth": "Zero line width (pt)",
@@ -90,6 +99,7 @@ FIELD_NAMES = {
     "share_x": "Share x axis",
     "y_right": "Right y axis",
     "tick_direction": "Tick marks point",
+    "open_frame": "Open frame",
     "ticks_all_sides": "Ticks on all sides",
     "align_labels": "Line up axis labels",
     "labelpad": "Label distance (pt)",
@@ -118,6 +128,7 @@ FIELD_NAMES = {
     "unit": "Unit",
     "scale": "Scale",
     "limits": "Range",
+    "inverted": "Reversed",
     "ticks": "Ticks at",
     "tick_labels": "Tick labels",
     "minor_ticks": "Minor ticks",
@@ -128,6 +139,18 @@ FIELD_NAMES = {
     "colorbar": "Color bar",
     "panel_labels": "Panel labels",
     "band": "Error band",
+    "baseline": "Subtract baseline",
+    "peaks": "Mark peaks",
+    "prominence": "Prominence",
+    "distance": "Points apart",
+    "dips": "Dips instead",
+    "labels": "Write x",
+    "shape": "Shape",
+    "ranges": "Fit in x",
+    "smoothing": "Smooth",
+    "normalize": "Normalise y",
+    "window": "Points (odd)",
+    "order": "Polynomial order",
     "reduction": "Fewer points",
     "method": "Draw",
     "count": "Rows per group (n)",
@@ -145,6 +168,8 @@ FIELD_NAMES = {
     "path": "File",
     "sha256": "Fingerprint",
     "row_count": "Rows of data",
+    "time_columns": "Date columns",
+    "trim_times": "Dates to trim",
     "x_conversion": "x in",
     "y_conversion": "y in",
     "from_start": "Start at 0",
@@ -158,6 +183,9 @@ FIELD_NAMES = {
     "comment": "Comment mark",
     "encoding": "Text encoding",
     "dataset": "Dataset",
+    "holds": "Holds",
+    "sheet": "Sheet",
+    "first_column": "Table starts at",
     "array": "Array",
     "id": "Id",
     "kind": "Type",
@@ -185,6 +213,12 @@ FIELD_NAMES = {
     "parameter_bounds": "Parameter bounds",
     "fit_range": "Fit range",
     "extend_curve": "Curve over all the data",
+    "curve_range": "Curve from, to",
+    "curve_to_limits": "Curve to the axis limits",
+    "mark_extrapolated": "Mark the part beyond the data",
+    "extrapolated_linestyle": "Line beyond the data",
+    "extrapolated_color": "Color beyond the data",
+    "extrapolated_linewidth": "Width beyond the data (pt)",
     "outside_as_left_out": "Points outside the range like left out",
     "left_out": "Rows left out",
     "left_out_color": "Left-out color",
@@ -210,8 +244,9 @@ def field_name(name: str) -> str:
     return FIELD_NAMES.get(name, name.replace("_", " ").capitalize())
 
 
-def artist_name(artist) -> str:
-    """The artist's legend label, or what it is."""
+def artist_name(artist, project: Project | None = None) -> str:
+    """The artist's legend label, or what it is; with `project`, a place on a
+    date axis is named as a date."""
     if artist.label:
         return artist.label
     if isinstance(artist, FitCurve):
@@ -219,16 +254,25 @@ def artist_name(artist) -> str:
         if model.kind == "predefined":
             return f"{model.name.capitalize()} fit"
         return f"Fit: {model.expression}"
+    if artist.kind == "function":
+        return f"f(x) = {artist.expression}"
     if artist.kind in ("refline", "span"):
         axis = "x" if artist.orientation == "vertical" else "y"
+        told = _number
+        if project is not None and any(places_on_dates(project, artist)):
+            told = date_label
         if artist.kind == "refline":
-            return f"Line at {axis} = {artist.at:g}"
+            return f"Line at {axis} = {told(artist.at)}"
         low, high = sorted((artist.start, artist.end))
-        return f"Range of {axis} from {low:g} to {high:g}"
+        return f"Range of {axis} from {told(low)} to {told(high)}"
     if artist.kind == "annotation":
         first, *more = artist.text.split("\n")
         return f"Note: {first} …" if more else f"Note: {first}"
     return KIND_NAMES.get(artist.kind, artist.kind)
+
+
+def _number(value: float) -> str:
+    return f"{value:g}"
 
 
 def panel_name(figure: Figure, axes: Axes) -> str:

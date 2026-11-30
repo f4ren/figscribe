@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import shutil
+import sys
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
@@ -25,6 +26,7 @@ from PySide6.QtGui import (
     QKeySequence,
 )
 from PySide6.QtWidgets import (
+    QApplication,
     QDialog,
     QDockWidget,
     QFileDialog,
@@ -41,6 +43,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from figscribe import __version__, updates
 from figscribe.allan import allan_axes
 from figscribe.assistant.chat import Provider
 from figscribe.assistant.toolserver import ToolServer
@@ -65,18 +68,29 @@ from figscribe.commands import (
     same_range,
 )
 from figscribe.commands.core import noun, walk
+from figscribe.datafile import columns_to_choose, parts_to_choose, use_another_file
 from figscribe.examples import gallery
-from figscribe.fit import FitError, add_fit, set_left_out, update_fit
+from figscribe.fit import (
+    FitError,
+    add_fit,
+    dates_refuse_a_fit,
+    set_left_out,
+    update_fit,
+)
+from figscribe.function import new_function
 from figscribe.gui import clipboard, markings, recovery, reveal, theme
 from figscribe.gui.about import about_text
 from figscribe.gui.axisform import AXIS_TITLES, axis_settings
 from figscribe.gui.chatpanel import ChatPanel
 from figscribe.gui.codepanel import CodePanel
+from figscribe.gui.columndialog import ColumnDialog
 from figscribe.gui.databar import DataBar
+from figscribe.gui.dates import axis_on_dates
 from figscribe.gui.document import AXIS_FIELDS, Document, axis_id, split_axis
 from figscribe.gui.errors import explain
 from figscribe.gui.figures import FigureTabs, move_figure
 from figscribe.gui.fitdialog import FitDialog
+from figscribe.gui.hdf5dialog import Hdf5Dialog
 from figscribe.gui.importdialog import ImportDialog
 from figscribe.gui.names import artist_name, panel_name
 from figscribe.gui.outline import PANEL_SIDES, Outline
@@ -90,12 +104,16 @@ from figscribe.gui.plotdialog import KINDS, NEW_PANEL, PlotDialog
 from figscribe.gui.preview import Preview
 from figscribe.gui.problems import Problems
 from figscribe.gui.properties import PropertyPanel
+from figscribe.gui.sheetdialog import SheetDialog
 from figscribe.gui.start import DOCS_URL, GUIDE_URL, StartPage
 from figscribe.gui.widgets import AdaptiveToolBar
 from figscribe.io import DataError, numpy_source
 from figscribe.io.files import resolve_path
+from figscribe.io.hdf5file import SUFFIXES as HDF5_SUFFIXES
 from figscribe.io.numpyfile import array_names, read_numpy
+from figscribe.io.sheetfile import FORMATS as SHEET_FORMATS
 from figscribe.model import (
+    FILE_SOURCES,
     AllanDeviationPlot,
     Annotation,
     ArrayRef,
@@ -104,12 +122,15 @@ from figscribe.model import (
     AxisSpec,
     Colorbar,
     ColumnRef,
+    DataSource,
     Figure,
     FitCurve,
+    Hdf5Source,
     Histogram,
     ImagePlot,
     ResidualPlot,
 )
+from figscribe.model.sharing import x_limits_of
 from figscribe.model.validate import FIT_TARGETS
 from figscribe.render import export, export_bytes
 from figscribe.templates import template
@@ -127,9 +148,14 @@ appears here at once and can be undone.</p>
 unless you also allow it to see the figure.</p>"""
 
 PROJECT_FILTER = "figscribe projects (*.figscribe)"
+SHEET_PATTERNS = " ".join(f"*{suffix}" for suffix in SHEET_FORMATS)
+HDF5_PATTERNS = " ".join(f"*{suffix}" for suffix in HDF5_SUFFIXES)
 DATA_FILTER = (
-    "Data (*.csv *.tsv *.txt *.dat *.npy *.npz);;Delimited text (*.csv *.tsv "
-    "*.txt *.dat);;NumPy (*.npy *.npz);;All files (*)"
+    f"Data (*.csv *.tsv *.txt *.dat {SHEET_PATTERNS} {HDF5_PATTERNS} *.npy *.npz);;"
+    "Delimited text (*.csv *.tsv *.txt *.dat);;"
+    f"Excel and LibreOffice Calc ({SHEET_PATTERNS});;"
+    f"HDF5 ({HDF5_PATTERNS});;"
+    "NumPy (*.npy *.npz);;All files (*)"
 )
 EXPORT_FORMATS = {
     "PDF": ".pdf",
@@ -153,10 +179,20 @@ EXPORT_ALL_FORMATS = {
     "Python scripts": ".py",
 }
 """What Export All Figures writes, each figure into a file of its own."""
-DATA_SUFFIXES = {".csv", ".tsv", ".txt", ".dat", ".npy", ".npz"}
+DATA_SUFFIXES = {
+    ".csv",
+    ".tsv",
+    ".txt",
+    ".dat",
+    ".npy",
+    ".npz",
+    *SHEET_FORMATS,
+    *HDF5_SUFFIXES,
+}
 NUMPY_SUFFIXES = {".npy", ".npz"}
 START_FILTER = (
-    "Data or project (*.csv *.tsv *.txt *.dat *.npy *.npz *.figscribe);;All files (*)"
+    f"Data or project (*.csv *.tsv *.txt *.dat {SHEET_PATTERNS} {HDF5_PATTERNS} "
+    "*.npy *.npz *.figscribe);;All files (*)"
 )
 MAX_RECENT = 6
 
@@ -183,6 +219,17 @@ class MainWindow(QMainWindow):
         """Whether the workspace was shown: the start page then offers a way back."""
         self.ask: Callable[[str, str], bool] = self._ask_user
         """Asks a yes/no question; replaced in tests."""
+        self.tell: Callable[[str, str], None] = self._tell_user
+        """Shows a few lines the user should know; replaced in tests."""
+        self.choose_data_file: Callable[[DataSource], Path | None] = (
+            self._choose_data_file
+        )
+        """Asks for the file to use instead of a source's; replaced in tests."""
+        self.choose_sheet: Callable[[str, list[str]], str | None] = self._choose_sheet
+        self.choose_dataset: Callable[[str, list[str]], str | None] = (
+            self._choose_dataset
+        )
+        """Asks which sheet of that file takes a sheet's place."""
         self.run_dialog: Callable[[QDialog], bool] = self._run_dialog
         self.ask_text: Callable[[str, str], str | None] = self._ask_text
         """Asks for a line of text, None if cancelled; replaced in tests."""
@@ -250,11 +297,18 @@ class MainWindow(QMainWindow):
         self.outline.delete_requested.connect(self._delete)
         self.outline.figure_requested.connect(self.figure_action)
         self.outline.note_requested.connect(self.add_note)
+        self.outline.function_requested.connect(self.add_function)
+        self.preview.function_requested.connect(self.add_function)
         self.outline.marking_requested.connect(
             lambda oid, kind, orientation: self.add_marking(kind, orientation, oid)
         )
         self.outline.same_range_requested.connect(self.same_range)
+        self.outline.breaks_requested.connect(
+            lambda oid, field, breaks: self.preview.set_axis_breaks(oid, field, breaks)
+        )
         self.outline.reveal_requested.connect(self.reveal_source)
+        self.outline.another_file_requested.connect(self.use_another_file)
+        self.properties.use_another_file = self.use_another_file
         self.contents_dock = self._dock(
             "Contents", _side_panel(self.outline), Qt.DockWidgetArea.LeftDockWidgetArea
         )
@@ -366,6 +420,29 @@ class MainWindow(QMainWindow):
         self.settings.setValue("assistant/model", provider.model)
         self.settings.setValue("assistant/base_url", provider.base_url or "")
         self.settings.setValue("assistant/vision", provider.vision)
+
+    def check_for_updates(self) -> None:
+        """Ask GitHub, now and only now, and say what it answered."""
+        title = "Check for Updates"
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            release = updates.latest_release()
+        except updates.UpdateError as exc:
+            release, problem = None, str(exc)
+        finally:
+            QApplication.restoreOverrideCursor()
+        if release is None:
+            QMessageBox.warning(self, title, problem)
+            return
+        installed = getattr(sys, "frozen", False)
+        text = updates.describe(release, installed=installed)
+        if not (installed and updates.is_newer(release.version, __version__)):
+            QMessageBox.information(self, title, text)
+            return
+        buttons = QMessageBox.StandardButton.Open | QMessageBox.StandardButton.Close
+        answer = QMessageBox.information(self, title, text, buttons)
+        if answer == QMessageBox.StandardButton.Open:
+            QDesktopServices.openUrl(QUrl(release.url))
 
     def show_about(self) -> None:
         QMessageBox.about(self, "About figscribe", about_text())
@@ -672,7 +749,8 @@ class MainWindow(QMainWindow):
     # --- insert actions -----------------------------------------------------
 
     def import_csv(self, path: str | Path | None = None) -> bool:
-        """Add a delimited text file as a data source, asking how to read it.
+        """Add a data file as a data source, asking how to read a text file or
+        a spreadsheet, or what to read of an HDF5 file.
 
         True if a source was added.
         """
@@ -682,9 +760,16 @@ class MainWindow(QMainWindow):
                 return False
         if Path(path).suffix.lower() in NUMPY_SUFFIXES:
             return self.import_numpy(path)
+        suffix = Path(path).suffix.lower()
+        if suffix in SHEET_FORMATS:
+            kind = SheetDialog
+        elif suffix in HDF5_SUFFIXES:
+            kind = Hdf5Dialog
+        else:
+            kind = ImportDialog
         try:
-            dialog = ImportDialog(path, self.document.project_dir, self)
-        except OSError as exc:
+            dialog = kind(path, self.document.project_dir, self)
+        except (OSError, DataError) as exc:
             self.show_error(f"Cannot read {path}", exc)
             return False
         if not self.run_dialog(dialog) or dialog.source() is None:
@@ -725,7 +810,7 @@ class MainWindow(QMainWindow):
             return False
         steps = [InsertItem(None, "sources", source)]
         figure = self.document.figure
-        if values.ndim != 2 or figure is None:
+        if values.ndim != 2 or figure is None or source.time_columns:
             self._push(Macro(f"Add {path.name}", steps))
             self.document.select(source.id)
             return True
@@ -838,6 +923,13 @@ class MainWindow(QMainWindow):
         if target is None:
             self.show_error("Nothing to fit", "Select the plot to fit, then try again.")
             return
+        try:
+            why = dates_refuse_a_fit(target, self.document.data)
+        except DataError as exc:
+            why = exc
+        if why is not None:
+            self.show_error("Cannot fit", why)
+            return
         figure = self.document.figure
         axes = next(a for a in figure.axes if target in a.artists)
         below = any(
@@ -845,7 +937,13 @@ class MainWindow(QMainWindow):
             for o in figure.axes
         )
         try:
-            dialog = FitDialog(target, self.document.data, below, self)
+            dialog = FitDialog(
+                target,
+                self.document.data,
+                below,
+                self,
+                x_limits=x_limits_of(self.document.project, target.id),
+            )
         except Exception as exc:  # the data cannot be read
             self.show_error("Cannot fit", exc)
             return
@@ -871,7 +969,16 @@ class MainWindow(QMainWindow):
         try:
             fit = find(self.document.project, fit_id)
             target = find(self.document.project, fit.target)
-            dialog = FitDialog(target, self.document.data, parent=self, fit=fit)
+            if why := dates_refuse_a_fit(target, self.document.data):
+                self.show_error("Cannot change the fit", why)
+                return
+            dialog = FitDialog(
+                target,
+                self.document.data,
+                parent=self,
+                fit=fit,
+                x_limits=x_limits_of(self.document.project, fit_id),
+            )
         except Exception as exc:  # gone, or the data cannot be read
             self.show_error("Cannot change the fit", exc)
             return
@@ -939,8 +1046,32 @@ class MainWindow(QMainWindow):
         shown = self.preview.axis_limits(axis_id(axes.id, field))
         low, high = sorted(shown or spec.limits or (0.0, 1.0))
         log = spec.scale == "log" and low > 0
-        made = markings.marking(kind, orientation, low, high, log=log)
+        dates = axis_on_dates(self.document.project, axes.id, field)
+        made = markings.marking(kind, orientation, low, high, log=log, dates=dates)
         self._push(markings.add(axes.id, made))
+        self.document.select(made.id)
+
+    def add_function(self, oid: str | None = None) -> None:
+        """Draw a function given by its formula in a panel; its numbers are
+        then typed in the property panel."""
+        figure = self.document.figure
+        if figure is None:
+            return
+        target = oid if oid is not None else self._target_axes(figure)
+        if not any(a.id == target for a in figure.axes):
+            self.show_error("No panel", "Add a panel or a plot first.")
+            return
+        expression = self.ask_name(
+            "Draw a function", "A formula in x, such as a * exp(-x / tau)", ""
+        )
+        if not expression:
+            return
+        try:
+            made = new_function(expression)
+        except CommandError as exc:
+            self.show_error("Cannot draw the function", str(exc))
+            return
+        self._push(InsertItem(target, "artists", made))
         self.document.select(made.id)
 
     def _ask_text(self, title: str, prompt: str) -> str | None:
@@ -1054,6 +1185,16 @@ class MainWindow(QMainWindow):
             for caption, title, _ in self.properties.settings()
         ]
         entries += self._axis_entries()
+        entries += [
+            Entry(
+                f"Use another file for {Path(source.path).name}",
+                "Data",
+                lambda oid=source.id: self.use_another_file(oid),
+                keywords="replace change swap csv excel calc data file own name",
+            )
+            for source in self.document.project.sources
+            if isinstance(source, FILE_SOURCES)
+        ]
         return entries
 
     def _axis_entries(self) -> list[Entry]:
@@ -1079,7 +1220,7 @@ class MainWindow(QMainWindow):
             if spec is None or (axis is not None and axis == (panel.id, field)):
                 continue  # not there, or its form is open and has them
             oid = axis_id(panel.id, field)
-            for section, caption in axis_settings(spec):
+            for section, caption in axis_settings(spec, field):
                 entries.append(
                     Entry(
                         caption,
@@ -1285,7 +1426,7 @@ class MainWindow(QMainWindow):
         if skipped:
             figure = self.document.figure
             names = ", ".join(panel_name(figure, each) for each in skipped)
-            message += f" Left out, as their axis has another scale or unit: {names}."
+            message += f" Left out, as their scale, unit or dates differ: {names}."
         self.statusBar().showMessage(message, 8000)
 
     def copy_figure(self) -> None:
@@ -1302,6 +1443,84 @@ class MainWindow(QMainWindow):
             return
         clipboard.put_figure(png, svg)
         self.statusBar().showMessage("Copied the figure to the clipboard", 5000)
+
+    def use_another_file(self, oid: str) -> None:
+        """Take another file in the place of a data file, keeping the plots."""
+        source = find(self.document.project, oid)
+        path = self.choose_data_file(source)
+        if path is None:
+            return
+        project, base_dir = self.document.project, self.document.base_dir
+        try:
+            parts = {}
+            ask = self.choose_sheet
+            if isinstance(source, Hdf5Source):
+                ask = self.choose_dataset
+            asked = parts_to_choose(project, oid, base_dir, path)
+            for old, names in asked.items():
+                chosen = ask(old, names)
+                if chosen is None:
+                    return
+                parts[old] = chosen
+            missing = columns_to_choose(project, oid, base_dir, path, parts)
+            columns = None
+            if missing:
+                dialog = ColumnDialog(path.name, missing, self)
+                if not self.run_dialog(dialog):
+                    return
+                columns = dialog.chosen()
+            swap = use_another_file(project, oid, base_dir, path, columns, parts)
+        except DataError as exc:
+            self.show_error("The file cannot be used", exc)
+            return
+        self._push(swap.command)
+        self.statusBar().showMessage(f"Now using {path.name}", 5000)
+        if swap.notes:
+            self.tell(f"Now using {path.name}", "\n\n".join(swap.notes))
+
+    def _choose_sheet(self, old: str, names: list[str]) -> str | None:
+        """Which sheet of the new file takes the place of `old`; None: cancel."""
+        chosen, ok = QInputDialog.getItem(
+            self,
+            "Which sheet?",
+            f"The file has no sheet “{old}”. Which one takes its place?",
+            names,
+            editable=False,
+        )
+        return chosen if ok else None
+
+    def _choose_dataset(self, old: str, paths: list[str]) -> str | None:
+        """Which dataset of the new file takes the place of `old`; None: cancel."""
+        chosen, ok = QInputDialog.getItem(
+            self,
+            "Which dataset?",
+            f"The file has nothing at “{old}”. What takes its place?",
+            paths,
+            editable=False,
+        )
+        return chosen if ok else None
+
+    def _choose_data_file(self, source: DataSource) -> Path | None:
+        name = Path(source.path).name
+        kinds = {
+            "csv": "Text data (*.csv *.txt *.dat *.tsv)",
+            "npy": "NumPy array (*.npy)",
+            "npz": "NumPy archive (*.npz)",
+        }
+        sheets = f"Excel and LibreOffice Calc ({SHEET_PATTERNS})"
+        kinds |= dict.fromkeys(SHEET_FORMATS.values(), sheets)
+        kinds["hdf5"] = f"HDF5 ({HDF5_PATTERNS})"
+        folder = resolve_path(source.path, self.document.base_dir).parent
+        chosen, _ = QFileDialog.getOpenFileName(
+            self,
+            f"Use another data file for {name}",
+            str(folder if folder.is_dir() else self.document.base_dir),
+            f"{kinds.get(source.format, 'Data (*)')};;All files (*)",
+        )
+        return Path(chosen) if chosen else None
+
+    def _tell_user(self, title: str, text: str) -> None:
+        QMessageBox.information(self, title, text)
 
     def reveal_source(self, oid: str) -> None:
         """Show the data file in the system's file manager."""
@@ -1590,6 +1809,10 @@ class MainWindow(QMainWindow):
             action.triggered.connect(
                 lambda _=False, k=kind, o=orientation: self.add_marking(k, o)
             )
+        self.function_action = self.marking_menu.addAction(
+            theme.icon("function"), "Function…"
+        )
+        self.function_action.triggered.connect(lambda _=False: self.add_function())
         self.note_action = self._action(insert, "Add &Note…", lambda: self.add_note())
 
         view = self.menuBar().addMenu("&View")
@@ -1613,6 +1836,10 @@ class MainWindow(QMainWindow):
         self._action(assistant, "&How to Connect…", self._show_mcp_help)
 
         help_menu = self.menuBar().addMenu("&Help")
+        self.update_action = self._action(
+            help_menu, "Check for &Updates…", self.check_for_updates
+        )
+        self.update_action.setMenuRole(QAction.MenuRole.NoRole)  # stays in Help
         self.about_action = self._action(help_menu, "&About figscribe", self.show_about)
         # Qt moves an entry that starts with "About" into the application
         # menu on macOS and leaves Help empty; the version is looked for here.
@@ -1653,7 +1880,10 @@ class MainWindow(QMainWindow):
         # makes; in a narrow window the icon stays and the words go (decision
         # 0055), so that nothing is hidden behind the » menu.
         self._adding_button(
-            self.import_action, "file", "Data", "Import a data file (CSV, .npy, .npz)"
+            self.import_action,
+            "file",
+            "Data",
+            "Import a data file (CSV, Excel, Calc, HDF5, .npy, .npz)",
         )
         self._adding_button(
             self.add_figure_action,

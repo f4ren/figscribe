@@ -42,11 +42,13 @@ class Entry:
 
 
 KEYWORDS = {
+    "Function…": "function theory curve formula guide plot draw equation",
     # menu actions
     "Import Data…": "csv load open file table npz npy",
     "Add Figure": "tab page",
     "Add Plot…": "chart graph curve",
     "Line": "curve trace line plot",
+    "Decimal comma": "german decimal separator mark point number format locale",
     "Points": "scatter markers dots",
     "Error bars": "errorbar uncertainty yerr sigma",
     "Histogram": "bins distribution frequency counts",
@@ -95,7 +97,14 @@ AXIS_KEYWORDS = {
     ("Label", "Label distance (pt)"): "labelpad padding spacing gap",
     ("Scale", "Type"): "log logarithmic symlog symmetric linear scale semilog loglog",
     ("Scale", "From"): "range limits limit xlim ylim min max bounds extent zoom",
+    ("Scale", "Direction"): "reverse reversed invert inverted flip backwards "
+    "descending highest first wavenumber binding energy",
     ("Scale", "Linear within ±"): "symlog linthresh threshold",
+    ("Scale", "Breaks"): "break broken axis gap skip cut interrupt interrupted "
+    "discontinuous split",
+    ("Scale", "Number format"): "decimals places digits precision scientific "
+    "exponent power of ten notation fixed",
+    ("Scale", "Decimals"): "places digits precision number format",
     ("Scale", "Number size (pt)"): "tick label font numbers",
     ("Ticks", "Major ticks"): "tick spacing step interval positions locator labels",
     ("Ticks", "Distance"): "tick spacing step interval",

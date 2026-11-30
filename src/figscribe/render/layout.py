@@ -7,26 +7,15 @@ the generator writes makes exactly the calls the renderer makes.
 from __future__ import annotations
 
 from figscribe.model import Axes, Figure
+from figscribe.model.sharing import share_partner, sharing_specs
 
-
-def share_partner(figure: Figure, index: int, axis: str) -> int | None:
-    """Index of the axes that axes `index` shares `axis` ("x" or "y") with.
-
-    The first axes, or the first in the same column (x, "col") or row (y,
-    "row"), counted by where an axes starts; None when nothing is shared or
-    the axes is the first of its group.
-    """
-    mode = figure.layout.share_x if axis == "x" else figure.layout.share_y
-    me = figure.axes[index]
-    if mode == "none" or me.inset is not None:
-        return None
-    along = "col" if axis == "x" else "row"
-    for i, other in enumerate(figure.axes[:index]):
-        if other.inset is not None:
-            continue
-        if mode == "all" or getattr(other, along) == getattr(me, along):
-            return i
-    return None
+__all__ = [
+    "creation_order",
+    "hidden_tick_labels",
+    "inset_parent",
+    "share_partner",
+    "sharing_specs",
+]
 
 
 def creation_order(figure: Figure) -> list[int]:

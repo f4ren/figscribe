@@ -250,6 +250,91 @@ def test_the_distance_of_the_right_axis_is_its_own(panel, document) -> None:
     assert axes.y_right.labelpad == 9.0 and axes.y.labelpad is None
 
 
+# --- the direction of an axis (F5.2) -------------------------------------------
+
+
+def test_the_box_reverses_the_axis_and_undo_turns_it_back(panel, document) -> None:
+    axes = _axes(document)
+    document.select(axis_id(axes.id, "x"))
+    box = panel.axis_form.reverse
+    assert not box.isChecked() and not axes.x.inverted
+    box.click()
+    assert axes.x.inverted and box.isChecked()
+    document.undo()
+    assert not axes.x.inverted and not box.isChecked()
+
+
+def test_the_box_shows_a_range_typed_highest_end_first_as_reversed(
+    panel, document
+) -> None:
+    """Otherwise the box would say forwards over a backwards axis, and clearing
+    it would change nothing."""
+    axes = _axes(document)
+    document.select(axis_id(axes.id, "x"))
+    form = panel.axis_form
+    _enter_range(form, "10", "0")
+    assert axes.x.limits == (10.0, 0.0) and not axes.x.inverted
+    assert form.reverse.isChecked()
+    form.reverse.click()  # clear it: the axis goes forwards, as one step
+    assert not form.reverse.isChecked()
+    assert axes.x.limits == (0.0, 10.0) and not axes.x.inverted
+    document.undo()
+    assert axes.x.limits == (10.0, 0.0) and form.reverse.isChecked()
+
+
+def test_the_box_of_the_right_axis_is_its_own(panel, document) -> None:
+    from figscribe.model import AxisSpec
+
+    axes = _axes(document)
+    document.push(SetField(axes.id, ("y_right",), AxisSpec(label="dU")))
+    document.select(axis_id(axes.id, "y_right"))
+    panel.axis_form.reverse.click()
+    assert axes.y_right.inverted and not axes.y.inverted
+
+
+# --- the number format (F5.1) --------------------------------------------------
+
+
+def test_choosing_a_number_format_and_its_decimals(panel, document) -> None:
+    axes = _axes(document)
+    document.select(axis_id(axes.id, "x"))
+    form = panel.axis_form
+    assert form.number_format.currentData() == "auto"
+    assert form.decimals.isHidden()  # automatic numbers have none to set
+    _choose(form.number_format, "fixed")
+    assert axes.x.number_format == "fixed" and not form.decimals.isHidden()
+    assert _captions(panel, "Scale")[4:6] == ["Number format", "Decimals"]
+    form.decimals.setValue(3)
+    assert axes.x.decimals == 3
+    _choose(form.number_format, "scientific")
+    assert axes.x.number_format == "scientific" and axes.x.decimals == 3
+    document.undo()
+    assert (
+        axes.x.number_format == "fixed" and form.number_format.currentData() == "fixed"
+    )
+
+
+def test_typed_tick_labels_grey_the_number_format(panel, document) -> None:
+    from figscribe.model import AxisSpec
+
+    axes = _axes(document)
+    spec = AxisSpec(ticks=[1, 2], tick_labels=["a", "b"])
+    document.push(SetField(axes.id, ("x",), spec))
+    document.select(axis_id(axes.id, "x"))
+    form = panel.axis_form
+    assert not form.number_format.isEnabled() and not form.decimals.isEnabled()
+    assert "tick labels" in form.number_format.toolTip()
+    _enter(form.tick_labels, "")
+    assert form.number_format.isEnabled()
+    assert "tick labels" not in form.number_format.toolTip()
+
+
+def _enter_range(form, low: str, high: str) -> None:
+    form.low.setText(low)
+    form.high.setText(high)
+    form.high.editingFinished.emit()
+
+
 def _captions(panel, section: str) -> list[str]:
     from PySide6.QtWidgets import QLabel
 
@@ -274,7 +359,14 @@ def test_the_axis_form_is_arranged_by_what_the_settings_are_for(
     ]
     # The size of the numbers is with the scale, the placement of the ticks is
     # all that Ticks holds.
-    assert _captions(panel, "Scale") == ["Type", "From", "Number size (pt)"]
+    assert _captions(panel, "Scale") == [
+        "Type",
+        "From",
+        "Direction",
+        "Breaks",
+        "Number format",
+        "Number size (pt)",
+    ]
     assert _captions(panel, "Ticks") == ["Major ticks", "Minor ticks"]
 
 
@@ -307,6 +399,9 @@ def test_the_linear_zone_of_a_symmetric_log_axis_is_in_the_scale(
     assert _captions(panel, "Scale") == [
         "Type",
         "From",
+        "Direction",
+        "Breaks",
         "Linear within ±",
+        "Number format",
         "Number size (pt)",
     ]

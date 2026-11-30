@@ -26,13 +26,20 @@ from PySide6.QtWidgets import (
 from figscribe.commands import CommandError, SetField, drawing_order, find, to_front
 from figscribe.gui import theme
 from figscribe.gui.axisform import AXIS_TITLES, axis_summary, plain, unit_shown
+from figscribe.gui.breaks import break_entries
 from figscribe.gui.document import Document, axis_id, split_axis
 from figscribe.gui.figures import fill_figure_menu
 from figscribe.gui.markings import ENTRIES
 from figscribe.gui.names import artist_name, panel_name, size_text
 from figscribe.gui.reveal import reveal_label
 from figscribe.gui.widgets import FlowLayout, chip
-from figscribe.model import Axes, Figure
+from figscribe.model import (
+    FILE_SOURCES,
+    Axes,
+    Figure,
+    FitCurve,
+    ResidualPlot,
+)
 
 ID_ROLE = Qt.ItemDataRole.UserRole
 PANEL_SIDES = [
@@ -60,11 +67,16 @@ class Outline(QTreeWidget):
     """Add a panel beside or inside the panel with this id: (id, side)."""
     delete_requested = Signal(str)
     note_requested = Signal(str)
+    function_requested = Signal(str)
     same_range_requested = Signal(str, str)
     """Give every panel the range this panel shows on an axis: (panel id,
     "x" or "y")."""
+    breaks_requested = Signal(str, str, object)
+    """(panel id, "x" or "y", the breaks to give that axis)."""
     reveal_requested = Signal(str)
     """Show the data file with this id in the file manager."""
+    another_file_requested = Signal(str)
+    """Take another file in the place of the data file with this id."""
     marking_requested = Signal(str, str, str)
     figure_requested = Signal(str, str)
     """Something done with the figure with this id: (id, what), as
@@ -156,10 +168,12 @@ class Outline(QTreeWidget):
             cycles.setdefault(family, 0)
             color = getattr(artist, "color", None)
             shown = theme.plot_color(color, cycles[family])
-            if color is None and artist.kind in LINE_CYCLE | PATCH_CYCLE:
+            takes = color is None and artist.kind in LINE_CYCLE | PATCH_CYCLE
+            if takes and self._drawn(artist):
                 cycles[family] += 1
             name = theme.ARTIST_ICONS.get(artist.kind, "line")
-            item = self._row(artist_name(artist), artist.id)
+            told = artist_name(artist, self.document.project)
+            item = self._row(told, artist.id)
             item.setIcon(0, theme.icon(name, shown if artist.visible else "#B5B5BA"))
             item.setData(0, VISIBLE_ROLE, artist.visible)
             item.setData(0, COLOR_ROLE, shown)
@@ -195,6 +209,16 @@ class Outline(QTreeWidget):
             )
             item.setToolTip(0, axis_summary(spec))
 
+    def _drawn(self, artist) -> bool:
+        """Whether the preview draws `artist`, and so takes a color for it: not
+        a fit without a result to draw, nor the residuals of one."""
+        if isinstance(artist, ResidualPlot):
+            try:
+                artist = find(self.document.project, artist.target)
+            except CommandError:
+                return False
+        return not isinstance(artist, FitCurve) or artist.drawn_result() is not None
+
     def _data_rows(self) -> None:
         sources = self.document.project.sources
         _kicker(self._row("DATA", None, selectable=False))
@@ -202,7 +226,10 @@ class Outline(QTreeWidget):
             item = self._row(Path(source.path).name, source.id, icon="file")
             item.setToolTip(0, source.path)
             count = len(source.columns)
-            item.setText(1, f"{count} column{'s' if count != 1 else ''}")
+            if getattr(source, "holds", None) == "image":
+                item.setText(1, "2-D")  # its columns have numbers, not names
+            else:
+                item.setText(1, f"{count} column{'s' if count != 1 else ''}")
             item.setForeground(1, QBrush(QColor(theme.MUTED)))
             if source.columns:
                 self._chips([str(c) for c in source.columns])
@@ -282,6 +309,7 @@ class Outline(QTreeWidget):
                     )
                 menu.addSeparator()
             menu.addAction("Add note…", lambda: self.note_requested.emit(oid))
+            menu.addAction("Add function…", lambda: self.function_requested.emit(oid))
             lines = menu.addMenu("Add line or range")
             for text, kind, orientation in ENTRIES:
                 lines.addAction(
@@ -299,6 +327,7 @@ class Outline(QTreeWidget):
                         lambda f=field: self.same_range_requested.emit(oid, f),
                     )
                     action.setEnabled(others)
+            self._break_entries(menu, oid, ("x", "y"))
             menu.addSeparator()
             menu.addAction("Delete panel", lambda: self.delete_requested.emit(oid))
         elif isinstance(obj, Figure):
@@ -312,6 +341,10 @@ class Outline(QTreeWidget):
             )
         elif any(source.id == oid for source in self.document.project.sources):
             menu.addAction(reveal_label(), lambda: self.reveal_requested.emit(oid))
+            if isinstance(obj, FILE_SOURCES):
+                menu.addAction(
+                    "Use another file…", lambda: self.another_file_requested.emit(oid)
+                )
             menu.addSeparator()
             menu.addAction("Remove data file", lambda: self.delete_requested.emit(oid))
         elif hasattr(obj, "visible") and hasattr(obj, "kind"):
@@ -331,21 +364,34 @@ class Outline(QTreeWidget):
         return menu
 
     def _axis_menu(self, axes_id: str, field: str) -> QMenu | None:
-        """What can be done with one axis: give every panel its range. Nothing
-        for the right y axis or an inset, which `same_range` leaves alone."""
+        """What can be done with one axis: give every panel its range, which
+        `same_range` does not for insets, and break it. Nothing for the right
+        y axis."""
         try:
             axes = find(self.document.project, axes_id)
         except CommandError:
             return None
-        if field == "y_right" or axes.inset is not None:
+        if field == "y_right":
             return None
         menu = QMenu(self)
-        action = menu.addAction(
-            f"Same {field} range in all panels",
-            lambda: self.same_range_requested.emit(axes_id, field),
-        )
-        action.setEnabled(self._other_panels(axes))
-        return menu
+        if axes.inset is None:
+            action = menu.addAction(
+                f"Same {field} range in all panels",
+                lambda: self.same_range_requested.emit(axes_id, field),
+            )
+            action.setEnabled(self._other_panels(axes))
+        self._break_entries(menu, axes_id, (field,))
+        return menu if menu.actions() else None
+
+    def _break_entries(self, menu: QMenu, axes_id: str, fields: tuple) -> None:
+        entries = break_entries(self.document, axes_id, fields)
+        if entries and menu.actions():
+            menu.addSeparator()
+        for text, field, breaks in entries:
+            menu.addAction(
+                text,
+                lambda f=field, b=breaks: self.breaks_requested.emit(axes_id, f, b),
+            )
 
     def _other_panels(self, axes: Axes) -> bool:
         """Whether the figure of `axes` has another panel in its grid."""

@@ -5,7 +5,7 @@ left off. The brief stays the vision; this file is the work list. It is written
 so that a coding session can take the next open task and finish it without
 asking what was meant.
 
-**State as of 2026-11-05** (branch `develop`):
+**State as of 2026-11-30** (branch `develop`):
 
 - M1 to M6 of the brief are done: model, renderer, code generator with the
   pixel equivalence test, GUI with import, property panel, outline, undo/redo,
@@ -15,22 +15,30 @@ asking what was meant.
   first version of this plan also several figures in one project, units and
   a range per plot, fewer points drawn, the Allan deviation, error bands,
   reference lines, a search and a command palette for settings, and
-  settings that grey out when they do nothing.
-- M7 is open: style templates, snapping and alignment guides, installers.
-- About 1,700 tests run in about two and a half minutes in parallel; CI is green on
+  settings that grey out when they do nothing. Since 0.3.0: number formats
+  and the decimal comma, broken and inverted axes, minor grid lines of their
+  own, an open frame, a fit drawn beyond the data, *Use another file…* with a
+  choice of columns, a check for updates, a function drawn without data,
+  Excel, Calc and HDF5 files, date axes, smoothing, normalising, baseline and
+  peaks, and three more examples (fifteen in all). Fits are now run again
+  whenever what they were fitted to changes (0076), which fixes a fault of
+  0.3.0.
+- M7 is open: style templates, snapping and alignment guides, and the screenshots of R4.
+- About 3,000 tests run in about five minutes in parallel; CI is green on
   Linux, Windows and macOS with Python 3.11 and 3.13, and a further job runs
   the fast tests at the oldest allowed versions (decision 0044). Decisions
-  0001 to 0066 are in [`docs/decisions.md`](../docs/decisions.md).
-- 0.1.0 (2026-10-26) and 0.2.0 (2026-10-29) are released, on PyPI; `main` is
-  at 0.2.0 (PR #94). What `develop` has gained since is under "Unreleased"
-  in the [changelog](../CHANGELOG.md).
+  0001 to 0085 are in [`docs/decisions.md`](../docs/decisions.md).
+- 0.1.0 (2026-10-26), 0.2.0 (2026-10-29), 0.3.0 (2026-11-05) and 0.4.0
+  (2026-11-30) are released, on PyPI, and since 0.3.0 with installers for macOS,
+  Windows and Linux on the GitHub release; `main` is at 0.4.0. What `develop`
+  gains next goes under "Unreleased" in the [changelog](../CHANGELOG.md).
 
 The findings below marked **(verified)** were reproduced on 2026-10-23; the
 reproduction is given so a session can turn it into a failing test first.
 
 ---
 
-## What is open (2026-11-05)
+## What is open (2026-11-27)
 
 A map of the tasks below that are not finished; the tasks hold the detail.
 `[decide]` needs the user's answer first (rule 2). A task that is not named
@@ -41,46 +49,41 @@ here is done; its follow-ups ("only if asked") stay in its text.
   edge-data matrix), item 2 (undo stress), item 3 (fits that fail politely)
   and item 4 (files; only the Windows network share and other drive are left
   to the manual checklist); the fit whose range was narrowed to no row is
-  fixed (2026-11-05, decision 0059). Open: item 5 the GUI at 1024 × 700, 150 % and
-  200 % scaling, dark mode, keyboard only; item 6 every bench case through
-  the equivalence test (the projects in `examples/` already are).
-- **B8**: about twenty dialog tests still set widgets instead of clicking
-  them, and the preview's zoom, pan and legend drag lack mouse-event tests.
-  Follow-ups: ratios that no longer match the grid; a lower bound for font
-  sizes and the figure size; marking columns of another length.
+  fixed (2026-11-05, decision 0059). Open: item 5, what is left of the GUI at small
+  sizes (150 % and 200 % scaling, dark mode on Windows and Linux, the panel
+  by keyboard). Item 6 (every bench case through
+  the equivalence test) is done, 2026-11-20.
+- **B8** is done but for its follow-ups: ratios that no longer match the
+  grid; a lower bound for font sizes and the figure size; marking columns of
+  another length.
+- **B10** faults found in the reviews of 2026-11-26 and 27: done but for what
+  is left of 3 (`[decide]`).
 
-**Phase 1 — The settings** (U1 to U5, U7 to U10 and U12 are done)
+**Phase 1 — The settings** (U1 to U5 and U7 to U12 are done)
 - **U6** gaps between panels in mm (`[decide]`: model fields in mm, schema
   bump).
-- **U11** the settings panel rearranged, element by element, with the user.
-  Done: the figure, a panel, the axis form, line, points and error bars.
-  Proposed, built while the user was away (decisions 0060 to 0062): the note,
-  reference lines and ranges, the fit and its residuals, histogram, Allan
-  deviation, image and color mesh. Open: the data files (left as they are), and the user's look at all of it. Nothing is built for an
-  element before the user has agreed to its arrangement.
-- **U12** finding what the examples use (see below): **done**.
 
 **Phase 2 — What a scientist needs**
 - **F1** fits (L): the range dragged in the preview (1); the result as text
   in the figure (3); CSV and a LaTeX row (4); a confidence band (5); more
   models, such as sine, power law, logistic, Voigt, two peaks (6); weighting
   by none, y errors or Poisson (7); x errors (8, `[decide]`); the curve
-  drawn beyond the data (9).
+  ~~drawn beyond the data (9)~~ done.
 - **F4** plot types (M each): hollow markers, error bar colour and caps, an
   error bar on every n-th point (3); step plot (4); points coloured by a
   third column (5); waterfall (6); contours (7); bar chart (8).
-- **F5** axes: number format and the decimal comma (1); inverted axes (2);
-  a second x axis on top that converts (3); hiding and offsetting spines
-  (4); date axes (5, `[decide]`); which side an axis is on (7, `[decide]`);
-  **broken axes (6, wanted for a measurement at a fixed point,
-  `[decide]`)**; minor grid lines of their own, thinner than the major ones
-  (10).
-- **F6** several files as one series (M). **F7** data formats: HDF5 (1), a
-  check of whitespace-separated text (2), Excel (3, `[decide]`). **F9** a
-  data cursor (S). **F10** smoothing, peak finding, baseline and normalising
-  (`[decide]`, judged by decision 0036).
-- **F14** fit an Allan deviation (M): built, proposed (0064); named noise-type
-  models are open. **F15** draw a function (M), from the user.
+- **F5** axes: ~~number format and the decimal comma (1)~~ done; ~~inverted axes (2)~~ done;
+  a second x axis on top that converts (3); hiding (done) and offsetting spines
+  (4); ~~date axes (5)~~ done; which side an axis is on (7, `[decide]`);
+  ~~broken axes (6)~~ done; ~~minor grid lines of their own, thinner than the
+  major ones (10)~~ done.
+- **F6** several files as one series (M). **F7** data formats: ~~HDF5 (1)~~
+  done, a check of whitespace-separated text (2); ~~Excel and Calc (3)~~ done.
+  **F9** a
+  data cursor (S). ~~**F10** smoothing, peak finding, baseline and
+  normalising~~ done (0083).
+- **F14** fit an Allan deviation (M): built and accepted (0064); named
+  noise-type models are open. ~~**F15** draw a function~~ done (0078).
 
 **Phase 3 — Speed and working faster**
 - **E1** large data: render off the GUI thread (2), thin the preview only
@@ -88,24 +91,29 @@ here is done; its follow-ups ("only if asked") stay in its text.
   from the property panel still render at once.
 - **E2** is done (atomic save and `.bak`, autosave and recovery; 0054, 0063). **E3** save a figure as a template. **E4**
   fewer steps for the common path (everything except the plot dialog),
-  among them a source's file changed
-  after all (`[decide]`, a question for the user who asked).
+  among them ~~a source's file changed
+  after all~~ done (*Use another file…*, 0075).
 
 **Phase 4 — M7: polish and release**
+- **R9** 0.4.0 is released; left: trying it in the field.
 - **R1** style templates for journals (`[decide]` `text.usetex`). **R2**
   snapping and alignment guides. **R3** the dpi at export (TIFF, EPS and the
-  transparent background are built, 0065). **R4** installers (PyInstaller, decision 0066: macOS built and
-  tried here, Windows and Linux left to the CI of its pull request), screenshots
-  in the README, a gallery in `examples/`. **R5** measure models with `figscribe bench`.
+  transparent background are built, 0065). **R4** installers (done in 0.3.0: PyInstaller, decision 0066; the macOS disk
+  image tried by hand, the Windows installer and the AppImage only built and
+  started in CI), screenshots in the README (one of the main window is
+  there). **R5** measure models with `figscribe bench`.
   **R7** follow-up: wait out a rate limit in the chat.
 
 **Phase 5** is later and optional.
 
-**Where to start** (rule 1): the first open task is B7, and its open items 5
-and 6 need no answer. The user named the order on 2026-11-03: B7.4 and F13 are
-done, then comes U11 (the settings panel arranged element by element); see
-that task. U12 (finding what the examples use) came in between and is done;
-F14 then F15 follow U11; E2 is done.
+**Where to start** (rule 1; the user, 2026-11-27): new features of Phase 2.
+F15 is done (0078), Excel and Calc files (F7.3, 0079, asked for by the user
+2026-11-27), HDF5 (F7.1, 0081) and date axes (F5.5, 0082). Next, asked for by
+the user 2026-11-28: F10 (done, 0083). Then F6 several files as one series,
+F1.5 a confidence band, and a legend entry for the part of a curve beyond the data.
+0.4.0 was released on 2026-11-30 (R9). B7 item 5, the GUI at small sizes,
+needs no answer. The lab user's
+requests of 2026-11-04 are all done.
 
 ---
 
@@ -411,8 +419,57 @@ they find.
 5. **GUI**: small window (1024 × 700), high-DPI scaling 150 % and 200 %, dark
    mode on all three platforms, keyboard-only use of the import dialog, fit
    dialog and property panel.
+   **Partly done** (2026-11-20). *Small window:* at 1024 × 700 the main window
+   fits and the property panel cuts nothing off for any of the 22 kinds of
+   object (`tests/gui/test_small_screens.py`); the fit dialog was 840 px high,
+   too much for a 1366 × 768 laptop screen, and it grows with the model (a
+   polynomial has up to ten parameters). **Done** (2026-11-20, as the user
+   chose): its settings scroll, the model list and the buttons stay, and it
+   opens as high as its settings need, or as the screen allows; on a large
+   screen it looks as before. The import and plot dialogs are
+   about 1100 px wide, which fits a 1366-wide screen but not 1024. *Dark
+   mode:* looked at on a Mac in dark mode (the offscreen platform ignores the
+   color scheme): the main window and the dialogs stay light and readable,
+   because the palette and the style sheet are fixed; message boxes too. Not
+   looked at: the system's own file chooser. *Found on the way:* the
+   chosen model in the fit dialog had white text on pale blue, and any model
+   tile with the keyboard focus was white on white: the focus makes a button
+   the dialog's default, and the rule for default buttons sets white text;
+   fixed (`QPushButton#modelChoice` sets its color) with a test that measures
+   the contrast of each tile. *Learned:* almost no GUI test runs with the
+   style sheet, so nothing it alone does was tested; the `themed` fixture
+   (`tests/conftest.py`) applies it. *Keyboard:* Tab reaches every control and
+   the accept button of the fit and import dialogs, Escape leaves
+   (`tests/gui/test_keyboard.py`, keys sent to the widget with the focus, as
+   a person's are). It found that Tab kept moving from cell to cell in the
+   import dialog's preview table, 80 presses for a file of 21 rows: the table
+   only shows, so Tab leaves it now. *Found, and fixed on the user's word
+   (2026-11-20):* a disabled check box and a disabled `QDoubleSpinBox` looked
+   exactly like enabled ones, since the style sheet greyed `QSpinBox`,
+   `QLineEdit`, `QComboBox` and `QLabel` but named neither; they are grey now
+   (`tests/gui/test_dialog_contrast.py`). *Open:* the property panel by keyboard, 150 % and 200 % scaling, dark mode
+   on Windows and Linux.
 6. **Code generator**: every project in `examples/` and every bench case
    through the equivalence test (some bench cases may not be covered yet).
+   **Done** (2026-11-20): `test_bench_cases` in `tests/codegen/test_equivalence.py`
+   applies each case's reference solution to a copy of the example and compares
+   the renderer's PNG with the script's, for every figure (21 cases, `slow`,
+   six seconds on several cores). All were pixel-identical at once; nothing
+   to fix. A new case is in the test without anyone adding it.
+
+*Again before 0.4* (2026-11-29, after F5.5, F7 and F10): random projects over
+all the features (`tests/codegen/test_random_projects.py`), the window used on
+them, 2000 undo sequences with the new commands and a cross-check. Found and
+fixed: preview and script differing (formulas with powers, shared log, minor
+and rounded axes, `classic`, bad log ranges), crashes on a date axis holding
+numbers, a right click on a log axis, ticks that froze the window, and typed
+ranges or fits left out without a word. *Learned:* each feature's own review
+missed what two features do together; random projects found it. Add every new
+feature to `tests/random_projects.py`. *Open:* Allan deviations, images, color
+meshes, insets and NumPy files are not in the generator yet. Not compared: a
+script generated without data (only the command line does that, and it stops
+where the data file changed). One random project in 5000 differs in two pixels
+(a data limit one bit apart, scatter on a shared log axis).
 
 ### B8 Every GUI element is tested the way a person uses it (verified) — M
 
@@ -558,10 +615,9 @@ the project. It found:
    two to three minutes (the field test alone added two to four to each).
    That job then took ten minutes; since decision 0028 every job runs the
    tests in parallel with pytest-xdist, and the sweeps are split to spread.
-   *Open:* about twenty places in the dialog tests (import, images, fit,
-   notes, chat) still set widgets with `setChecked` or `setCurrentText`;
-   make them click, and add the preview's zoom, pan and legend drag with
-   `QTest` mouse events.
+   **Done** (2026-11-26): the dialog tests click and pick, and the preview's
+   wheel zoom, pan and legend drag have mouse-event tests
+   (`tests/gui/test_interaction.py`).
 3. **A manual checklist** in `docs/testing.md`, about 15 minutes, for what a
    test cannot judge: the result looks right; real mouse and trackpad on macOS
    and Windows; high DPI; dark mode; small window. Run before every release
@@ -631,6 +687,26 @@ file system (another volume, another drive) stays absolute. *Learned:* the one t
 the removal of a data file after a *Save As* elsewhere restores its old path, and
 *Locate file…* repairs it. `resolve_path` now returns a path without the dots, so
 messages name the file plainly.
+
+---
+
+### B10 Faults found in review, left for later — S each
+
+Noted in the reviews of 2026-11-26 and 27, beside what they changed. Test
+first for each.
+
+1. to 4. **Done** (2026-11-27, decision 0077): a fit that did not converge is
+   drawn nowhere; own formulas keep their start values across units; breaks
+   follow a unit change panel by panel; the fit dialog keeps untouched
+   numbers exact. **Left of 3:** a panel with two datasets of its own, or with
+   none, keeps its range and breaks across unit changes (as ranges did in
+   0.3.0), and leads a shared axis if it is first. Solving it means storing
+   the unit typed numbers are in. `[decide]` whether that is worth it.
+5. ~~**The assistant may set a fit's `result`**~~ **Done** (2026-11-27):
+   setting it, or inserting a fit that has one, is refused.
+6. ~~**The assistant's check for too many ticks** with old data~~ **Done**
+   (2026-11-27): a change to the data files is judged with the new data; before,
+   it was not judged at all, as the old record did not read the new file.
 
 ---
 
@@ -939,6 +1015,12 @@ saved between runs). *Learned:* a test that passed on one pixel (a grey stretch
 of a line in a small inset) failed when the new ticks hid it; check what a sweep
 sees before a change of defaults.
 
+**The rest: done** (2026-11-05, decisions 0060 to 0062, accepted after the
+user had looked): the note, reference lines and ranges, the fit and its
+residuals, histogram, Allan deviation, image and color mesh. The data files
+are left as they are. Still to be looked at in the application: an image's
+two boxes *Color bar* and *Color bar shown* (0062).
+
 ### U12 Finding the elements the examples use — S, with the user
 
 Asked for by the user (2026-11-04), after opening some of the gallery's
@@ -1026,6 +1108,15 @@ covariance detected). Missing:
    `np.linspace` or `np.geomspace`; an equivalence case and a baseline; the
    assistant's `fit` tool and `set_field`; a range that does not reach the
    data is a problem in the list. Leave `extend_curve` as it is.
+
+   **Done** (2026-11-26, decision 0074): `curve_range`, `curve_to_limits` for
+   a typed x range, and the part beyond the data dashed,
+   with a box to switch that off and its own line style, color and width, as the
+   user asked. *Learned:* the curve's
+   ends were worked out in three places; they now come from
+   `FitCurve.curve_ends`. *Decided against:* automatic axis limits as ends.
+   *Offered, not asked for yet:* a legend entry of its own for the part beyond
+   the data.
 
 ### F2 Leave points out, reproducibly — M
 
@@ -1186,14 +1277,54 @@ In order of demand:
 
 1. **Number format** of tick labels: automatic, fixed decimals, scientific
    (×10ⁿ at the axis end or per tick), and the **decimal comma** for German
-   theses and journals. Per figure, overridable per axis.
-2. **Invert** an axis (wavenumbers, binding energies).
+   theses and journals. Per figure, overridable per axis. **Done** (2026-11-26,
+   decision 0071; no schema bump), as the user chose from pictures: the format
+   per axis (`AxisSpec.number_format`, `decimals`), the comma per figure
+   (`Figure.decimal_comma`, off by default). Scientific is per tick. *Learned:*
+   a comma in mathtext needs `{,}`; ticks every fixed step can put zero at
+   1e-17, which a formatter of ours printed (fixed). *Follow-ups, only if
+   asked:* ×10ⁿ once at the axis end; the comma in legends, notes and fit
+   results; a format for color bars.
+2. **Invert** an axis (wavenumbers, binding energies). **Done**
+   (2026-11-20, decision 0067; no schema bump): `AxisSpec.inverted`, and a
+   range typed highest end first reverses an axis as before; the box
+   *Direction* in *Scale* shows both and clearing it puts the range right too.
+   *Learned:* `set_inverted(True)` keeps an automatic range automatic, but
+   `invert_xaxis()` toggles, which breaks panels that share an axis.
 3. **Second x axis on top** that converts the bottom one (wavelength ↔
    energy, temperature ↔ 1/T), from a small set of conversions or an
    expression, like the right y axis.
-4. **Frame**: hide the top/right spines; offset spines.
-5. `[decide]` **Date and time** axes for logged data.
-6. **Broken axes.** No longer later: asked for by a lab user (2026-11-04),
+4. **Frame**: hide the top/right spines; offset spines. **Hiding done**
+   (2026-11-20, decision 0068; no schema bump): `Figure.open_frame`, a check
+   box *Open frame* in *Ticks and frame*; the tick marks on top and right go
+   with the lines, a right y axis keeps its own, and *Ticks on all sides* is
+   greyed out meanwhile. *Learned:* hiding the lines alone leaves the tick
+   marks standing in the empty, and a style sheet such as `classic` turns them
+   on again unless they are written off. *Open:* offsetting the spines.
+5. ~~**Date and time** axes for logged data.~~ **Done** (2026-11-28, decision
+   0082; no schema bump): the sources record their time columns; a date axis
+   for line, points and error bars, the time since the start by a conversion.
+   *Learned:* Qt sets the system's language, so month names would differ
+   between window and script (numbers only); NumPy converts time zones without
+   a word; Matplotlib crowds date labels on narrow panels, so their number
+   follows the axis length. *Open:* try files of real loggers and of a real
+   Excel and Calc; date and time of day in two columns, and German dates, are
+   not read; durations (`timedelta64`) of a NumPy file are plotted as the raw
+   counts of their unit, as before 0082 (`[decide]`: refusing them would stop
+   a 0.3.0 project that plots them). *Follow-ups, only if asked:* fits, histograms, reduced points,
+   broken axes and color meshes over dates; a date format setting.
+6. **Broken axes.** **Done** (2026-11-26, decision 0072; no schema bump):
+   `AxisSpec.breaks`, one Matplotlib axis with a squeezed scale and clipping
+   instead of the separate axes sketched below. *Learned:* `set_xscale` does
+   not redo a range that `axhline` has settled; a script must find the cuts
+   from its own data. Where two panels with data of their own share a broken
+   axis, a change of units leaves the breaks in the old numbers (open). A
+   review after the merge found ten faults, since fixed:
+   renderer and script have to decide what to cut by one rule from the model,
+   and whatever counts ticks, converts units or draws a line (the Allan
+   deviation too) has to know of breaks. *Follow-ups, only if asked:* log axes;
+   notes within a break; a magnified stretch; images.
+   Before it was built: No longer later: asked for by a lab user (2026-11-04),
    who will add a measurement at the zinc point to a diagram after a break
    in an axis. `[decide]` before building; this is an L. Matplotlib has no
    broken axis, so it is drawn as two or more axes side by side (or one
@@ -1298,6 +1429,11 @@ In order of demand:
     minor lines should be thinner by default (say half) when *Grid lines at*
     is "both", instead of equal.
 
+    **Done** (2026-11-26, decision 0073): the three fields as proposed, and
+    the user chose half the width by default when both are shown. *Learned:*
+    Matplotlib's `get_xgridlines()` gives the major lines only, so minor grid
+    lines ran across an axis break; fixed in the same pull request.
+
 ### F6 Several files as one series — M
 
 Import many files at once (a folder or a multi-selection) with the same
@@ -1307,12 +1443,26 @@ measurement at ten temperatures". The script loads them in a loop.
 
 ### F7 Data formats — M each
 
-1. **HDF5** (in the brief's MVP, model class exists, reader missing): dataset
-   browser in the import dialog, `h5py` as an optional extra.
+1. ~~**HDF5**~~ **Done** (2026-11-28, decision 0081): a group, a table of
+   records or one dataset per data source, chosen in a tree; `h5py` built in.
+   *Learned:* read from bytes in memory, HDF5 resolves an external link within
+   the same bytes and fills a virtual dataset with zeros without a word.
+   *Open:* try files from real instruments (the tests write their own); the
+   whole file is held in memory, large files wait for E1; scale and offset
+   attributes (netCDF) are not applied; MATLAB 7.3 `.mat` files are not
+   offered. *Follow-ups, only if asked:* single datasets of several groups
+   imported at once.
 2. **Tab/whitespace `.txt` and `.dat`** are already readable; make sure the
    import dialog's detection finds them, including several blanks.
-3. `[decide]` **Excel `.xlsx`**: very common in labs, needs `openpyxl`;
-   decide whether it is worth the dependency, or whether to say "save as CSV".
+3. ~~**Excel and LibreOffice Calc**~~ **Done** (2026-11-27, decision 0079):
+   `.xlsx`, `.xls`, `.ods` with `python-calamine`. *Learned:* a formula error
+   and a formula without a stored result read as empty cells; every save of the
+   workbook is a changed file; data files named like `2026-11-27 run.csv` gave
+   scripts that did not run (fixed on the way, in 0.3.0 too). *Open:* try files
+   saved by a real Excel and LibreOffice (the tests write their own); date and
+   time columns wait for F5.5. The installers' notices name the Rust parts
+   compiled in since 0080. *Follow-ups, only if asked:* `u(x)` recognised as the
+   error of x; several sheets imported at once.
 
 ### F8 Several figures in one project — M
 
@@ -1356,6 +1506,16 @@ it is a standard figure of a field, a few lines of NumPy or SciPy in the
 script, and a plot with a few settings; the model stores what is computed,
 never the result. The Allan deviation is the first (F4.9). The three above
 are judged by the same points when they come up.
+
+*Smoothing and normalising done* (2026-11-28, decision 0083; no schema bump):
+settings of a line, points or error bar plot in `figscribe/process.py`, called
+by `plot_data`. *Learned:* normalising has to be its own step after the
+baseline, not part of the unit conversion; a fit to smoothed data is listed,
+since its uncertainties say nothing.
+*Baseline and peaks done* (2026-11-28, decision 0083). F10 is built. *Open:*
+try measured spectra; labels of close peaks can overlap. *Follow-ups, only if
+asked:* the baseline's ranges dragged in the preview; peaks over dates; the
+labels moved by hand; an asymmetric least squares baseline.
 
 ### F11 Units and a range per plot — M
 
@@ -1425,6 +1585,11 @@ apart.
 *Follow-ups, only if asked:* the conversion in the plot dialog; dragging
 the range in the preview; a row range; converted positions of a color
 mesh; date axes (F5.5) for timestamps instead of hours since the start.
+Since 2026-11-26 panels sharing an axis and the residuals follow a change of
+units, and an SI prefix of the old unit is dropped. Open from the reviews of
+that: `[decide]` a conversion without a unit leaves the old unit text and
+prefix on the axis, which then name the wrong unit; an axis with a prefix and
+no unit loses it when a factor-1 conversion first names one ("k", then "Hz").
 
 ### F12 Fewer points drawn: averaged or thinned — M
 
@@ -1630,6 +1795,13 @@ Proposed (to be agreed before building):
   would be nice, a field is enough), and whether the function can also be
   fitted to a plot (which is what *Fit…* does), or stays a drawing.
 
+**Done** (2026-11-27, decision 0078): `FunctionPlot`, with the answers of the
+user. *Learned:* `plot(..., scaley=False)` leaves the limits alone only until
+the next plot; the line is added with `add_artist` instead. *Follow-ups, only
+if asked:* a slider for a value; a function over a typed range that extends the
+axes; arithmetic of numbers alone in a formula, such as 1/0 or 9**9**9, stops
+or stalls the script (as in own fit formulas).
+
 ---
 
 ## Phase 3 — Speed and working faster
@@ -1662,7 +1834,7 @@ interaction up to about 1e6 points, with downsampling in the preview only.
 
 **Done** (decision 0054): the project is written to a temporary file and
 replaced atomically, the version before stays as `<name>.figscribe.bak`, and a
-read-only file is still refused. **Autosave and recovery: done** (decision 0063, proposed): a recovery file
+read-only file is still refused. **Autosave and recovery: done** (decision 0063): a recovery file
 every minute while there are unsaved changes, offered on the next open after a
 crash.
 
@@ -1697,18 +1869,17 @@ is: the file has what it has). The program's own defaults stay as decision
   `QSettings` between runs; the file name is the figure's, as the script
   export suggests it, and a name typed without a suffix gets the one of the
   chosen format. A suffix typed decides the format that is remembered.
-- **A source's file changed after all** (`[decide]`, unclear). The same user
-  "wanted to change the name of the .csv in the template and did not manage"
-  (the absolute path of B9 may be what got in the way: ask).
-  Today the file of a source can only be taken again when it is missing
-  (*Locate file…*) or changed (*Use the new version*), and the panel shows
-  the path read-only. Ask the user what was meant: use another file for the
-  plots of the example or a project (the data replaced), or change a name
-  that is shown (the file name is in the column lists, `scan.csv: t`, and in
-  the script's comments). Proposed for the first: *Use Another File…* on a
-  source in the outline: choose a file, read it with the source's options,
-  keep the plots whose columns it has and list those it does not (B2's
-  machinery, `io/refresh.py`); one undo step.
+- **A source's file changed after all.** The same lab user "wanted to change
+  the name of the .csv in the template and did not manage".
+  **Done** (2026-11-27, decision 0075; the user chose "another file for the
+  same figure"): *Use another file…*, fits run again, left-out rows taken back
+  in. Confirmed 2026-11-27: they had made a figure and wanted it for other
+  data; so columns under other names are now asked for in a dialog.
+  *Follow-ups, only if asked:* choosing the reading options in the same step.
+- ~~**Bug: fits after a new version of a file**~~ **fixed** (2026-11-27,
+  decision 0076; in 0.3.0 too). It was wider than found first: any change of
+  what a fit is run on left the old result unless its command fitted again.
+  Now one rule where changes are applied. What the reviews left is B10.
 - Keyboard shortcuts for every menu action and for switching panels.
 - **The plot dialog** (asked for by the user, 2026-10-26: "looks unloved").
   **Done**: in the import dialog's look. The kinds are tiles with icons,
@@ -1774,7 +1945,7 @@ other objects, with guide lines; Alt disables snapping.
 TIFF (often required, with LZW compression) and EPS in addition to PDF, SVG
 and PNG; transparent background option; a dpi override at export time
 instead of a model field (see U2). *Export all figures* is done (F8).
-**TIFF, EPS and the transparent background are built** (decision 0065, proposed);
+**TIFF, EPS and the transparent background are built** (decision 0065);
 the dpi override waits for the answer on U2.
 
 ### R4 Release 0.1.0 — M
@@ -1808,6 +1979,17 @@ from the example.
 range per plot, the Allan deviation, error bands, a search and a command
 palette for settings, editing where it is drawn, and the everyday actions.
 Still open from R4: item 2 (installers) and the screenshots of item 3.
+
+**0.3.0 released** (2026-11-05, PR #133, #136; the release made the installers
+of R4.2, decision 0066): installers for macOS (Apple silicon), Windows and Linux
+with the licenses of what is in them, the settings of every kind of object
+arranged by what they are for (0060–0062), recovery after a crash (0063), a fit on
+an Allan deviation (0064), TIFF and EPS export and a transparent background
+(0065), and the Insert menu and toolbar with pictures. Open from R4.2 (0066):
+Intel Macs, ARM Linux, `.deb` and Flatpak, signing and notarising (needs an Apple
+developer account), and the manual checklist (B7.5), which this release went out
+without. The double click on a `.figscribe` file on macOS did not open the file
+(found by the user after the release); fixed after 0.3.0.
 
 **R4.4 done** (decision 0053): `examples/` holds twelve projects of synthetic,
 fixed-seed data, made by `examples/make.py`, each with a thumbnail, listed in
@@ -1862,6 +2044,43 @@ Follow-up: **wait out a rate limit** in the chat when the server says how
 long (up to a minute), with the countdown shown, instead of stopping the
 request halfway. `figscribe bench` could then run on a free tier too.
 
+### R8 Hear of a new version — S
+
+Asked for by the user (2026-11-25): an updater inside figscribe. Three stages:
+a notice, downloading the installer, replacing the program by itself.
+
+**Stage 1 done** (2026-11-25, decision 0069): *Help > Check for Updates…* and
+`figscribe check-update`, only on request; the installers' smoke test asks once
+from the frozen program, since its certificates are the risk. A version without
+this cannot hear of a later one, so it matters that 0.4 has it. *Follow-ups,
+only if asked:* a check at start that is off until switched on; downloading the
+installer and opening it (stage 2); replacing the program (stage 3), which
+needs signed releases first.
+
+---
+
+### R9 Release 0.4 — S
+
+Released on 2026-11-30, at the user's word.
+
+1. ~~The manual checklist~~: what is new is in `docs/testing.md`; the AppImage's
+   system libraries are named and GNU readline, under the GPL, is left out
+   (0084). The pass itself was **skipped**: the user releases and tries it in
+   the field; the macOS app was only installed and started. The AppImage of
+   0.3.0, which carries readline, is removed from that release.
+2. ~~Version 0.4.0 and the changelog~~, done.
+3. ~~`develop` into `main`, the GitHub release `v0.4.0` (PyPI and the
+   installers)~~, done.
+4. Tell the lab user: their requests of 2026-11-04 are in it.
+
+Left, found on the way:
+
+- What the user finds in the field becomes a task with how to reproduce it.
+- The first start after installing or updating takes some 20 s on a Mac without
+  anything to see (0085): show a window, or list the fonts behind it.
+- The AppImage project's runtime in front of the AppImage is not named in the
+  license notices.
+
 ---
 
 ## Phase 5 — Later, optional
@@ -1883,14 +2102,18 @@ answer in `docs/decisions.md` when the task is started.
 |---|---|
 | U6 | Gaps between panels in mm: new model fields in mm (schema bump), converted by the renderer and the code generator? |
 | F1.8 | Fit with x errors via `scipy.odr`, or document that x errors are ignored? |
-| F5.5 | Date and time axes? |
-| F5.6 | Broken axes: one break or several, x and y, how ranges are given, what happens to fits, notes, lines and the legend at a break? |
-| F5.10 | Minor grid lines: thinner by default when both kinds are shown? |
-| F1.9 | The curve beyond the data: a typed range, or also "to the axis limits"? |
-| E4 | A source's file: what did the user mean by changing the name of the .csv in the template? |
+| F5.5 | answered 2026-11-28: date and time axes, ISO, spreadsheets, NumPy and HDF5 (0082) |
+| F5.6 | answered 2026-11-26: x and y, several breaks; the rest decided and built (0072) |
+| F5.10 | answered 2026-11-26: half as thick when both are shown (0073) |
+| F11 | A conversion without a unit: empty the axis's unit text, or keep it? |
+| B10.3 | A panel with two datasets or none keeps its breaks and range across units: store the unit typed numbers are in, or leave it? |
+| F15 | answered 2026-11-27: named values and numbers; not fitted; no limits moved (0078) |
+| F1.9 | answered 2026-11-26: a typed range, and "to the axis limits" where they are typed; dashed beyond the data (0074) |
+| E4 | answered 2026-11-26: another file for the same figure (0075) |
 | F5.7 | Axis side: left/right/both enough? An independent x axis on top as well as the converting one? Refuse a second y axis while the y axis is on the right, or move it back? |
-| F7.3 | Read Excel `.xlsx` (needs `openpyxl`)? |
-| F10 | Smoothing, peak finding, baseline and normalising: in scope or not? (Judged by decision 0036; unit conversion decided in 0041.) |
+| F7.1 | answered 2026-11-28: `h5py` built in, not an extra (0081) |
+| F7.3 | answered 2026-11-27: Excel and Calc with `python-calamine` (0079) |
+| F10 | answered 2026-11-28: all four, as proposed (0083) |
 | R1 | Support `text.usetex` in addition to mathtext with Computer Modern? |
 | R4.2 | answered 2026-11-05: PyInstaller, no signing for now, dmg (arm64) + Windows installer + AppImage (0066) |
 | Phase 5 | German user interface? |

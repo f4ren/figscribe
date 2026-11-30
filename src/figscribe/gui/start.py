@@ -147,7 +147,9 @@ class StartPage(QScrollArea):
         title = label("Drop a data file here", "zoneTitle")
         title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         zone.addWidget(title)
-        hint = label("CSV, TSV or text columns · or a figscribe project", "caption")
+        hint = label(
+            "CSV, text columns, Excel or Calc · or a figscribe project", "caption"
+        )
         hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
         zone.addWidget(hint)
         chooser = _button("Choose a file…", "primary")
@@ -165,7 +167,7 @@ class StartPage(QScrollArea):
         side.setSpacing(10)
         side.addWidget(label("New to figscribe?", "sectionTitle"))
         self.try_examples = _tile(
-            "Try an example", "Twelve figures to open and change", "fit"
+            "Try an example", f"{len(gallery())} figures to open and change", "fit"
         )
         self.try_examples.clicked.connect(self.show_examples)
         side.addWidget(self.try_examples)

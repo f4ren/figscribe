@@ -26,8 +26,10 @@ from figscribe.model import (
     ArrayRef,
     Axes,
     AxisSpec,
+    Baseline,
     Colorbar,
     ColumnRef,
+    Conversion,
     ErrorBand,
     ErrorbarPlot,
     Figure,
@@ -37,11 +39,13 @@ from figscribe.model import (
     ImagePlot,
     Legend,
     LinePlot,
+    Peaks,
     PredefinedFit,
     Project,
     Reduction,
     ReferenceLine,
     ResidualPlot,
+    Smoothing,
     validate_references,
 )
 from figscribe.render.figure import render
@@ -115,6 +119,20 @@ def _fitted(**fields):
     return make
 
 
+def _fitted_across(**fields):
+    """A fit in a panel whose x range is typed, wider than the data."""
+
+    def make():
+        data, fit = _fit(**fields)
+        return Axes(x=AxisSpec(limits=(-5.0, 15.0)), artists=[data, fit]), fit
+
+    return make
+
+
+def _type_the_limits(axes: Axes, fit: FitCurve) -> None:
+    axes.x.limits = (-5.0, 15.0)
+
+
 def _fitted_to_fewer_points():
     data, fit = _fit(fit_range=(2.0, 6.0))
     data.reduction = Reduction(count=3)
@@ -163,6 +181,42 @@ CASES: dict[tuple, Case] = {
     ("Axes", ("grid_color",)): (_panel(), "red", ("grid",), True),
     ("Axes", ("grid_linewidth",)): (_panel(), 3.0, ("grid",), True),
     ("Axes", ("grid_linestyle",)): (_panel(), ":", ("grid",), True),
+    ("Axes", ("grid_minor_color",)): (
+        _panel(grid_which="both"),
+        "red",
+        ("grid",),
+        True,
+    ),
+    ("Axes", ("grid_minor_color",), "major only"): (
+        _panel(grid=True),
+        "red",
+        ("grid_which",),
+        "both",
+    ),
+    ("Axes", ("grid_minor_linewidth",)): (
+        _panel(grid_which="both"),
+        3.0,
+        ("grid",),
+        True,
+    ),
+    ("Axes", ("grid_minor_linewidth",), "major only"): (
+        _panel(grid=True),
+        3.0,
+        ("grid_which",),
+        "both",
+    ),
+    ("Axes", ("grid_minor_linestyle",)): (
+        _panel(grid_which="both"),
+        ":",
+        ("grid",),
+        True,
+    ),
+    ("Axes", ("grid_minor_linestyle",), "major only"): (
+        _panel(grid=True),
+        ":",
+        ("grid_which",),
+        "both",
+    ),
     ("Axes", ("legend", "location")): (
         _panel(legend=Legend(visible=True, position=(0.1, 0.1))),
         "upper left",
@@ -183,6 +237,52 @@ CASES: dict[tuple, Case] = {
         4.0,
         ("linestyle",),
         "-",
+    ),
+    ("FitCurve", ("extend_curve",), "typed ends"): (
+        _fitted(fit_range=(2.0, 6.0), curve_range=(0.0, 20.0)),
+        True,
+        ("curve_range",),
+        None,
+    ),
+    ("FitCurve", ("extend_curve",), "to the limits"): (
+        _fitted_across(fit_range=(2.0, 6.0), curve_to_limits=True),
+        True,
+        ("curve_to_limits",),
+        False,
+    ),
+    **{
+        ("FitCurve", (name,)): (_fitted(), value, ("curve_range",), (-5.0, 15.0))
+        for name, value in (
+            ("mark_extrapolated", False),
+            ("extrapolated_linestyle", ":"),
+            ("extrapolated_color", "red"),
+            ("extrapolated_linewidth", 4.0),
+        )
+    },
+    **{
+        ("FitCurve", (name,), "unmarked"): (
+            _fitted(curve_range=(-5.0, 15.0), mark_extrapolated=False),
+            value,
+            ("mark_extrapolated",),
+            True,
+        )
+        for name, value in (
+            ("extrapolated_linestyle", ":"),
+            ("extrapolated_color", "red"),
+            ("extrapolated_linewidth", 4.0),
+        )
+    },
+    ("FitCurve", ("curve_range",)): (
+        _fitted_across(curve_to_limits=True),
+        (1.0, 3.0),
+        ("curve_to_limits",),
+        False,
+    ),
+    ("FitCurve", ("curve_to_limits",)): (
+        _fitted(),
+        True,
+        _type_the_limits,
+        None,
     ),
     ("LinePlot", ("markersize",)): (
         _alone(lambda: _line(marker=None)),
@@ -273,6 +373,14 @@ CASES: dict[tuple, Case] = {
         ("axes",),
         SECOND_PANEL,
     ),
+    ("Figure", ("ticks_all_sides",)): (
+        lambda: (lambda f: (f, f))(
+            Figure(dpi=72, open_frame=True, axes=[_panel()()[0]])
+        ),
+        False,
+        ("open_frame",),
+        False,
+    ),
     ("FitCurve", ("extend_curve",)): (
         _fitted(),
         True,
@@ -304,6 +412,30 @@ CASES: dict[tuple, Case] = {
             ("left_out_linestyle", ":"),
         )
     },
+    ("LinePlot", ("y_conversion",)): (
+        _alone(lambda: _line(baseline=Baseline(), normalize="max")),
+        Conversion(factor=4.0),
+        ("normalize",),
+        None,
+    ),
+    ("LinePlot", ("peaks", "decimals")): (
+        _alone(lambda: _line(peaks=Peaks(labels=False))),
+        2,
+        ("peaks", "labels"),
+        True,
+    ),
+    ("LinePlot", ("baseline", "degree")): (
+        _alone(lambda: _line(baseline=Baseline(shape="linear"))),
+        4,
+        ("baseline", "shape"),
+        "polynomial",
+    ),
+    ("LinePlot", ("smoothing", "order")): (
+        _alone(lambda: _line(smoothing=Smoothing(method="moving", window=5))),
+        2,
+        ("smoothing", "method"),
+        "savgol",
+    ),
     ("LinePlot", ("reduction", "count")): (
         _alone(lambda: _line(reduction=Reduction(method="interval", width=1.0))),
         3,

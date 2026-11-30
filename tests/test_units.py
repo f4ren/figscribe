@@ -8,7 +8,7 @@ import pytest
 
 from figscribe.commands import History
 from figscribe.convert import plot_data
-from figscribe.fit import FitError, refit
+from figscribe.fit import FitError, add_fit, refit
 from figscribe.model import (
     Annotation,
     Axes,
@@ -19,10 +19,12 @@ from figscribe.model import (
     ErrorbarPlot,
     Figure,
     FitCurve,
+    GridLayout,
     LinePlot,
     PredefinedFit,
     Project,
     ReferenceLine,
+    ResidualPlot,
     ShadedSpan,
     dumps,
 )
@@ -57,6 +59,7 @@ def _project(*others) -> Project:
         target=plot.id,
         model=PredefinedFit(name="gaussian"),
         fit_range=(4000.0, 11000.0),
+        curve_range=(4000.0, 15400.0),
     )
     axes = Axes(
         x=AxisSpec(label="t", unit="s", limits=(1000.0, 15400.0), major_step=3600.0),
@@ -92,6 +95,7 @@ def test_the_axis_and_everything_on_it_follow_a_conversion() -> None:
     # 1000 s is the start, so 3600 s is 0.722… h after it.
     assert plot.x_range == pytest.approx(((3600 - 1000) / 3600, 11000 / 3600))
     assert fit.fit_range == pytest.approx((3000 / 3600, 10000 / 3600))
+    assert fit.curve_range == pytest.approx((3000 / 3600, 14400 / 3600))
     assert fit.result.parameters["mu"] == pytest.approx((T[20] - 1000) / 3600)
     assert axes.x.unit == "h"
     assert axes.x.limits == pytest.approx((0.0, 4.0))
@@ -304,3 +308,372 @@ def test_a_formula_on_y_scales_the_errors_but_does_not_shift_them() -> None:
     shown = plot_data(_parts(project)[1][0], data)
     assert np.allclose(shown.y, COLUMNS["U"] * 1000 + 5)
     assert np.allclose(shown.yerr, 50.0)  # 0.05 V
+
+
+# --- broken axes ---------------------------------------------------------------
+
+
+def _broken(*below) -> Project:
+    """_project with a break, and a second panel that shares x and its break."""
+    project = _project()
+    figure = project.figures[0]
+    figure.layout = GridLayout(rows=2, share_x="col")
+    figure.axes[0].x.breaks = [(12000.0, 13000.0), (14000.0, 15000.0)]
+    figure.axes.append(
+        Axes(
+            row=1,
+            x=AxisSpec(breaks=[(12000.0, 13000.0), (14000.0, 15000.0)]),
+            artists=list(below),
+        )
+    )
+    return project
+
+
+@pytest.mark.parametrize(
+    ("conversion", "expected"),
+    [
+        (HOURS, [(11 / 3.6, 12 / 3.6), (13 / 3.6, 14 / 3.6)]),
+        (
+            KELVIN_TO_CELSIUS,
+            [(12000 - 273.15, 13000 - 273.15), (14000 - 273.15, 15000 - 273.15)],
+        ),
+    ],
+    ids=["factor", "formula"],
+)
+def test_breaks_follow_a_conversion_on_every_panel_sharing_the_axis(
+    conversion, expected
+) -> None:
+    project = _broken()
+    before = dumps(project)
+    history = History(project)
+    plot = _parts(project)[1][0]
+    history.push(set_conversion(project, plot.id, "x", conversion, data))
+
+    for axes in project.figures[0].axes:
+        assert np.array(axes.x.breaks) == pytest.approx(np.array(expected))
+    history.undo()
+    assert dumps(project) == before
+
+
+_SECONDS = [(12000.0, 13000.0), (14000.0, 15000.0)]
+
+
+def test_breaks_follow_panel_by_panel_beside_other_data() -> None:
+    """Like the range typed on it: a panel follows unless it shows other data
+    against the axis, so that once each is converted all are."""
+    project = _broken(LinePlot(x=col("t"), y=col("V")))
+    before = dumps(project)
+    history = History(project)
+    first = _parts(project)[1][0]
+    second = project.figures[0].axes[1].artists[0]
+
+    history.push(set_conversion(project, first.id, "x", HOURS, data))
+    top, below = project.figures[0].axes
+    assert top.x.breaks != _SECONDS and below.x.breaks == _SECONDS
+
+    history.push(set_conversion(project, second.id, "x", HOURS, data))
+    top, below = project.figures[0].axes
+    assert np.array(top.x.breaks) == pytest.approx(np.array(below.x.breaks))
+    assert top.x.breaks[0][0] < 12000.0 / 1000
+
+    history.push(set_conversion(project, second.id, "x", None, data))
+    history.push(set_conversion(project, first.id, "x", None, data))
+    for axes in project.figures[0].axes:
+        assert np.array(axes.x.breaks) == pytest.approx(np.array(_SECONDS))
+    for _ in range(4):
+        history.undo()
+    assert dumps(project) == before
+
+
+# --- panels that share the axis ------------------------------------------------
+
+
+def _with_residuals() -> Project:
+    """_project with a fit's residuals below, as *Fit…* adds them: the panel
+    takes over the x axis's settings, and its label."""
+    project = _project()
+    plot = _parts(project)[1][0]
+    fit = FitCurve(target=plot.id, model=PredefinedFit(name="gaussian"))
+    add_fit(project, fit, residuals=True).apply(project)
+    refit(project, fit.id, data).apply(project)
+    below = project.figures[0].axes[1]
+    below.artists.append(ReferenceLine(at=8200.0))
+    return project
+
+
+def test_every_panel_sharing_the_axis_follows_a_conversion() -> None:
+    project = _with_residuals()
+    before = dumps(project)
+    history = History(project)
+    plot = _parts(project)[1][0]
+    history.push(set_conversion(project, plot.id, "x", HOURS, data))
+
+    above, below = project.figures[0].axes
+    for axes in (above, below):
+        assert axes.x.limits == pytest.approx((0.0, 4.0))
+        assert axes.x.major_step == pytest.approx(1.0)
+    assert (below.x.label, below.x.unit) == ("t", "h")
+    assert above.x.label is None  # no label appears where there was none
+    assert below.artists[-1].at == pytest.approx(2.0)
+
+    history.undo()
+    assert dumps(project) == before
+
+
+@pytest.mark.parametrize("shown", ["plot", "residuals of another plot"])
+def test_a_sharing_panel_with_other_data_keeps_its_own_numbers(shown) -> None:
+    project = _with_residuals()
+    figure = project.figures[0]
+    other = LinePlot(x=col("t"), y=col("V"))
+    if shown == "plot":
+        figure.axes[1].artists.append(other)
+    else:  # of a plot in another column: only its residuals stand against x here
+        fit = FitCurve(target=other.id, model=PredefinedFit(name="linear"))
+        figure.layout.cols = 2
+        figure.axes.append(Axes(row=0, col=1, artists=[other, fit]))
+        figure.axes[1].artists.append(ResidualPlot(target=fit.id))
+    plot = _parts(project)[1][0]
+    History(project).push(set_conversion(project, plot.id, "x", HOURS, data))
+
+    above, below = project.figures[0].axes[:2]
+    assert above.x.limits == pytest.approx((0.0, 4.0))  # the plot's own panel
+    assert below.x.limits == (1000.0, 15400.0)
+    assert below.x.unit == "s"  # nor is it called what its data are not
+    assert [a for a in below.artists if isinstance(a, ReferenceLine)][0].at == 8200.0
+
+
+def _stacked() -> Project:
+    """Two panels sharing x, each with a plot of its own and a line at 8200 s."""
+    top = LinePlot(x=col("t"), y=col("U"))
+    bottom = LinePlot(x=col("t"), y=col("V"))
+    panels = [
+        Axes(
+            x=AxisSpec(label="t", unit="s"),
+            artists=[top, ReferenceLine(at=8200.0)],
+        ),
+        Axes(
+            row=1,
+            x=AxisSpec(label="t", unit="s", limits=(1000.0, 15400.0)),
+            artists=[bottom, ReferenceLine(at=8200.0)],
+        ),
+    ]
+    figure = Figure(layout=GridLayout(rows=2, share_x="col"), axes=panels)
+    return Project(sources=[SOURCE], figures=[figure])
+
+
+def test_panels_with_data_of_their_own_each_follow_their_plot() -> None:
+    project = _stacked()
+    before = dumps(project)
+    history = History(project)
+    top, bottom = (axes.artists[0] for axes in project.figures[0].axes)
+    history.push(set_conversion(project, top.id, "x", HOURS, data))
+    above, below = project.figures[0].axes
+    assert above.artists[1].at == pytest.approx(2.0)
+    assert (below.x.unit, below.x.limits) == ("s", (1000.0, 15400.0))
+    assert below.artists[1].at == 8200.0
+
+    history.push(set_conversion(project, bottom.id, "x", HOURS, data))
+    above, below = project.figures[0].axes
+    assert below.x.unit == "h"
+    assert below.x.limits == pytest.approx((0.0, 4.0))
+    assert [a.artists[1].at for a in (above, below)] == pytest.approx([2.0, 2.0])
+
+    history.undo()
+    history.undo()
+    assert dumps(project) == before
+
+
+def test_there_and_back_leaves_the_numbers_as_they_were() -> None:
+    project = _stacked()
+    history = History(project)
+    top = project.figures[0].axes[0].artists[0]
+    history.push(set_conversion(project, top.id, "x", HOURS, data))
+    history.push(set_conversion(project, top.id, "x", None, data))
+    above, below = project.figures[0].axes
+    assert [a.artists[1].at for a in (above, below)] == pytest.approx([8200.0] * 2)
+    assert below.x.limits == (1000.0, 15400.0)
+
+
+def _with_marked_residuals() -> Project:
+    """_with_residuals with a range, a step and a line on the residuals' y."""
+    project = _with_residuals()
+    below = project.figures[0].axes[1]
+    below.y.limits = (-0.01, 0.01)
+    below.y.major_step = 0.005
+    below.artists.append(ReferenceLine(orientation="horizontal", at=0.002))
+    return project
+
+
+@pytest.mark.parametrize(
+    "conversion",
+    [
+        Conversion(factor=1000.0, unit="mV"),
+        # The offset moves the data, not what lies between data and fit.
+        Conversion(formula="x * 1000 + 5", unit="mV"),
+    ],
+    ids=["factor", "formula"],
+)
+def test_the_residuals_y_axis_follows_without_the_offset(conversion) -> None:
+    project = _with_marked_residuals()
+    before = dumps(project)
+    history = History(project)
+    plot = _parts(project)[1][0]
+    history.push(set_conversion(project, plot.id, "y", conversion, data))
+
+    below = project.figures[0].axes[1]
+    assert (below.y.label, below.y.unit) == ("Residual", "mV")
+    assert below.y.limits == pytest.approx((-10.0, 10.0))
+    assert below.y.major_step == pytest.approx(5.0)
+    assert below.artists[-1].at == pytest.approx(2.0)
+
+    history.undo()
+    assert dumps(project) == before
+
+
+def test_residuals_beside_those_of_another_plot_keep_their_numbers() -> None:
+    project = _with_marked_residuals()
+    figure = project.figures[0]
+    other = LinePlot(x=col("t"), y=col("V"))
+    fit = FitCurve(target=other.id, model=PredefinedFit(name="linear"))
+    figure.axes[0].artists += [other, fit]
+    figure.axes[1].artists.append(ResidualPlot(target=fit.id))
+    plot = _parts(project)[1][0]
+    mV = Conversion(factor=1000.0, unit="mV")
+    History(project).push(set_conversion(project, plot.id, "y", mV, data))
+
+    below = project.figures[0].axes[1]
+    assert below.y.limits == (-0.01, 0.01)
+    assert below.y.unit == "V"  # nor renamed: the others are in V still
+
+
+def test_residuals_on_a_right_axis_that_is_not_there_stand_on_the_left() -> None:
+    """The panel has no right y axis, so they are drawn on the left one, where
+    another plot's numbers are."""
+    project = _with_marked_residuals()
+    figure = project.figures[0]
+    below = figure.axes[1]
+    below.artists[0].axis = "right"
+    below.artists.append(LinePlot(x=col("t"), y=col("V")))
+    plot = _parts(project)[1][0]
+    mV = Conversion(factor=1000.0, unit="mV")
+    History(project).push(set_conversion(project, plot.id, "y", mV, data))
+    assert project.figures[0].axes[1].y.limits == (-0.01, 0.01)
+
+
+def test_residuals_follow_a_plot_meant_for_a_right_axis_that_is_not_there() -> None:
+    project = _with_marked_residuals()
+    plot = _parts(project)[1][0]
+    plot.axis = "right"
+    mV = Conversion(factor=1000.0, unit="mV")
+    History(project).push(set_conversion(project, plot.id, "y", mV, data))
+    assert project.figures[0].axes[1].y.limits == pytest.approx((-10.0, 10.0))
+
+
+def test_residuals_that_do_not_share_x_follow_it_all_the_same() -> None:
+    """*Fit…* puts them in an empty panel below without sharing the axis."""
+    project = _project()
+    figure = project.figures[0]
+    figure.layout.rows = 2
+    figure.axes.append(Axes(row=1))
+    plot = _parts(project)[1][0]
+    fit = FitCurve(target=plot.id, model=PredefinedFit(name="gaussian"))
+    add_fit(project, fit, residuals=True).apply(project)
+    refit(project, fit.id, data).apply(project)
+    assert project.figures[0].layout.share_x == "none"
+    History(project).push(set_conversion(project, plot.id, "x", HOURS, data))
+    below = project.figures[0].axes[1]
+    assert below.x.unit == "h"
+    assert below.x.limits == pytest.approx((0.0, 4.0))
+
+
+# --- an SI prefix of the old unit ----------------------------------------------
+
+
+def _shown_in_milli() -> Project:
+    """_with_marked_residuals, both y axes showing their volts as mV."""
+    project = _with_marked_residuals()
+    for axes in project.figures[0].axes:
+        axes.y.prefix = "m"
+        axes.y.unit = "V"
+    return project
+
+
+def test_a_new_unit_drops_the_prefix_of_the_old_one() -> None:
+    project = _shown_in_milli()
+    before = dumps(project)
+    history = History(project)
+    plot = _parts(project)[1][0]
+    mV = Conversion(factor=1000.0, unit="mV")
+    history.push(set_conversion(project, plot.id, "y", mV, data))
+    for axes in project.figures[0].axes:
+        assert (axes.y.unit, axes.y.prefix) == ("mV", None)  # not "mmV"
+    history.undo()
+    assert dumps(project) == before
+
+
+def test_a_conversion_that_keeps_the_unit_keeps_the_prefix() -> None:
+    """Such as a calibration factor: the axis is in volts as before."""
+    project = _shown_in_milli()
+    plot = _parts(project)[1][0]
+    calibrated = Conversion(factor=1.02, unit="V")
+    History(project).push(set_conversion(project, plot.id, "y", calibrated, data))
+    for axes in project.figures[0].axes:
+        assert (axes.y.unit, axes.y.prefix) == ("V", "m")
+
+
+def test_emptying_the_unit_empties_its_prefix() -> None:
+    project = _project()
+    plot = _parts(project)[1][0]
+    history = History(project)
+    history.push(set_conversion(project, plot.id, "x", HOURS, data))
+    project.figures[0].axes[0].x.prefix = "m"
+    history.push(set_conversion(project, plot.id, "x", None, data))
+    spec = project.figures[0].axes[0].x
+    assert (spec.unit, spec.prefix) == (None, None)
+
+
+def _side_by_side() -> Project:
+    """Two panels sharing y, each with a plot of its own, volts shown as mV."""
+    axes = [
+        Axes(
+            col=i,
+            y=AxisSpec(label="U", unit="V", prefix="m"),
+            artists=[LinePlot(x=col("t"), y=col(name))],
+        )
+        for i, name in enumerate(("U", "V"))
+    ]
+    figure = Figure(layout=GridLayout(cols=2, share_y="row"), axes=axes)
+    return Project(sources=[SOURCE], figures=[figure])
+
+
+def test_a_shared_axis_never_gets_two_prefixes() -> None:
+    """Panels sharing an axis have one formatter: a prefix left on one of them
+    would scale the numbers of both. While the other is still in V, the first
+    one keeps it too and reads "mmV", with right numbers; once both are in mV it
+    goes."""
+    project = _side_by_side()
+    before = dumps(project)
+    history = History(project)
+    first, second = (axes.artists[0] for axes in project.figures[0].axes)
+    mV = Conversion(factor=1000.0, unit="mV")
+    history.push(set_conversion(project, first.id, "y", mV, data))
+    assert [a.y.prefix for a in project.figures[0].axes] == ["m", "m"]
+
+    history.push(set_conversion(project, second.id, "y", mV, data))
+    assert [a.y.prefix for a in project.figures[0].axes] == [None, None]
+    history.undo()
+    history.undo()
+    assert dumps(project) == before
+
+
+def test_a_calibration_keeps_the_prefix_on_the_residual_stack_too() -> None:
+    """*Fit…* leaves the upper panel without a unit but with the prefix."""
+    project = _project()
+    project.figures[0].axes[0].x.prefix = "m"
+    plot = _parts(project)[1][0]
+    fit = FitCurve(target=plot.id, model=PredefinedFit(name="gaussian"))
+    add_fit(project, fit, residuals=True).apply(project)
+    refit(project, fit.id, data).apply(project)
+    calibrated = Conversion(factor=1.02, unit="s")
+    History(project).push(set_conversion(project, plot.id, "x", calibrated, data))
+    assert [a.x.prefix for a in project.figures[0].axes] == ["m", "m"]

@@ -71,6 +71,10 @@ class Figure(Identified):
 
     Per figure because journals disagree; a style template sets it.
     """
+    decimal_comma: bool = False
+    """Writes the numbers along every axis and color bar with a decimal comma,
+    1,5 instead of 1.5, as German theses and journals do. Legends, notes, fit
+    results and typed tick labels stay as they are written."""
     stylesheet: str | None = None
     """Name of a bundled style or a path to an .mplstyle file."""
     font_size: float | None = Field(None, gt=0.0)
@@ -85,6 +89,10 @@ class Figure(Identified):
     """Tick marks also on the top and right edge of every panel, as many
     physics journals have them; the numbers stay bottom and left. On for a new
     figure; a file keeps what it was saved with."""
+    open_frame: bool = False
+    """Draws only the left and bottom axis of every panel, without the frame on
+    the top and right and without tick marks there (a panel with a right y axis
+    keeps that axis's line). While it is set, `ticks_all_sides` does nothing."""
     frame_width: float | None = Field(None, gt=0.0)
     """Line width of the frame around every panel in pt; None keeps
     Matplotlib's (or the style sheet's), which is 0.8."""

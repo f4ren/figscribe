@@ -14,14 +14,17 @@ import numpy as np
 from matplotlib.axes import Axes as MplAxes
 from matplotlib.colors import LogNorm
 from matplotlib.figure import Figure as MplFigure
+from matplotlib.lines import Line2D
 from matplotlib.ticker import (
     AutoMinorLocator,
     FuncFormatter,
     MultipleLocator,
     NullFormatter,
 )
+from matplotlib.transforms import offset_copy
 
 from figscribe.convert import convert, plot_data, within
+from figscribe.function import evaluator, log_x, sets_limits, x_span
 from figscribe.io.errors import DataError
 from figscribe.model import (
     AllanDeviationPlot,
@@ -35,6 +38,7 @@ from figscribe.model import (
     ErrorbarPlot,
     Figure,
     FitCurve,
+    FunctionPlot,
     Histogram,
     ImagePlot,
     Legend,
@@ -45,22 +49,58 @@ from figscribe.model import (
     ShadedSpan,
 )
 from figscribe.model.artists import LIKE_THE_PLOT
+from figscribe.model.breaks import Breaks, effective_breaks, line_breaks
+from figscribe.model.sharing import sharing_group, typed_limits, typed_ticks
+from figscribe.model.timeaxes import (
+    IsTime,
+    as_dates,
+    date_axis,
+    not_on_dates,
+    peaks_on_dates,
+    showable,
+)
 from figscribe.model.validate import FIT_TARGETS, FITTABLE, unequal_columns
+from figscribe.process import not_computable, outside_breaks, peak_text, peaks_of
+from figscribe.render.breaks import (
+    break_ticks,
+    crossings,
+    curve_parts,
+    cut_out,
+    gap_width,
+    overlapping,
+    pieces,
+    squeezed,
+)
 from figscribe.render.labels import axis_label, panel_label_options, panel_labels
 from figscribe.render.layout import (
     creation_order,
     hidden_tick_labels,
     inset_parent,
     share_partner,
+    sharing_specs,
+)
+from figscribe.render.peaks import (
+    LABEL_ROOM,
+    MARK_OFFSET,
+    MARK_ROOM,
+    peak_label,
+    peak_mark,
 )
 from figscribe.render.ticks import (
+    CommaFormatter,
+    CommaLogFormatter,
+    MinorLogNumbers,
+    comma_formatter,
+    date_ticks,
+    grid_calls,
+    minor_numbers,
     minor_ticks,
     scaling,
-    shown,
-    silent_minor_labels,
     tick_style,
+    tick_text,
     ticks_that_fit,
 )
+from figscribe.times import written_day
 
 DataProvider = Callable[[ColumnRef | ArrayRef], np.ndarray]
 """Resolves a column (1-D) or array (2-D) reference to its values; loading
@@ -81,6 +121,91 @@ def render(figure: Figure, data: DataProvider, view: View | None = None) -> MplF
     a Matplotlib artist back to the model object. `view` shows some axes, by
     gid, at other ranges than the model's, as the preview does while zoomed.
     """
+
+    def times(ref: ColumnRef) -> bool:
+        return np.asarray(data(ref)).dtype.kind == "M"
+
+    figure = _dates_as_written(showable(figure, times), data)
+    cuts = {
+        (axes.id, name): line_breaks(figure, i, name)
+        for i, axes in enumerate(figure.axes)
+        for name in ("x", "y")
+    }
+    drawn = _render(figure, data, view, cuts)
+    applied = {key: drawn.figscribe_breaks.get(key, ([],))[0] for key in cuts}
+    if applied == cuts:
+        return drawn
+    # Which breaks an axis is drawn with can depend on its data, which is only
+    # known once they are plotted. Plot again, cutting lines and curves at
+    # those and no others, as the script does.
+    return _render(figure, data, view, applied)
+
+
+def _dates_as_written(figure: Figure, data: DataProvider) -> Figure:
+    """The figure with every place on a date axis, and every range of dates of
+    a plot, as the script writes it."""
+
+    def is_time(ref: ColumnRef) -> bool:
+        return np.asarray(data(ref)).dtype.kind == "M"
+
+    panels = []
+    changed = False
+    for i, axes in enumerate(figure.axes):
+        dated = {
+            field
+            for field in ("x", "y", "y_right")
+            if getattr(axes, field) is not None and date_axis(figure, i, field, is_time)
+        }
+        update: dict = {}
+        for field in dated:
+            spec = getattr(axes, field)
+            places = {}
+            if spec.limits is not None:
+                places["limits"] = tuple(map(written_day, spec.limits))
+            if spec.ticks is not None:
+                places["ticks"] = [written_day(t) for t in spec.ticks]
+            update[field] = spec.model_copy(update=places)
+        artists = [_artist_as_written(a, axes, dated, is_time) for a in axes.artists]
+        if any(a is not b for a, b in zip(artists, axes.artists, strict=True)):
+            update["artists"] = artists
+        changed = changed or bool(update)
+        panels.append(axes.model_copy(update=update) if update else axes)
+    return figure.model_copy(update={"axes": panels}) if changed else figure
+
+
+def _artist_as_written(artist, axes: Axes, dated: set[str], is_time: IsTime):
+    """`artist` with its places on the date axes `dated` of `axes`, and its own
+    range of dates, as the script writes them; itself if it has none."""
+    if isinstance(artist, FITTABLE):
+        if artist.x_range is None or not as_dates(artist, "x", is_time):
+            return artist
+        ends = tuple(map(written_day, artist.x_range))
+        return artist.model_copy(update={"x_range": ends})
+    right = artist.axis == "right" and axes.y_right is not None
+    x, y = "x" in dated, ("y_right" if right else "y") in dated
+    places: dict = {}
+    if isinstance(artist, ReferenceLine | ShadedSpan):
+        if x if artist.orientation == "vertical" else y:
+            names = ("at",) if isinstance(artist, ReferenceLine) else ("start", "end")
+            places = {n: written_day(getattr(artist, n)) for n in names}
+    elif isinstance(artist, Annotation) and artist.coords == "data" and (x or y):
+        for name in ("position", "arrow_to"):
+            point = getattr(artist, name)
+            if point is not None:
+                places[name] = tuple(
+                    written_day(v) if on else v
+                    for v, on in zip(point, (x, y), strict=True)
+                )
+    return artist.model_copy(update=places) if places else artist
+
+
+def _render(
+    figure: Figure,
+    data: DataProvider,
+    view: View | None,
+    cuts: Mapping[tuple[str, str], Breaks],
+) -> MplFigure:
+    """`render`, with the breaks to cut the lines of each panel at."""
     with style_context(figure):
         fig = MplFigure(
             figsize=(figure.width_mm / MM_PER_INCH, figure.height_mm / MM_PER_INCH),
@@ -98,8 +223,42 @@ def render(figure: Figure, data: DataProvider, view: View | None = None) -> MplF
         )
 
         artists = {a.id: a for axes in figure.axes for a in axes.artists}
+
+        def is_time(ref: ColumnRef) -> bool:
+            return np.asarray(data(ref)).dtype.kind == "M"
+
+        dated = {
+            (i, field)
+            for i, axes in enumerate(figure.axes)
+            for field in ("x", "y", "y_right")
+            if getattr(axes, field) is not None and date_axis(figure, i, field, is_time)
+        }
+        skipped = {
+            a.id
+            for i, axes in enumerate(figure.axes)
+            for a in axes.artists
+            if not_on_dates(figure, i, a, is_time)
+        } | set(not_computable(figure, data))
+        unmarked = {
+            a.id
+            for i, axes in enumerate(figure.axes)
+            for a in axes.artists
+            if peaks_on_dates(figure, i, a, is_time)
+        }
+        # Where each function is drawn and whether it scales its axis: from the
+        # model and the data, never from what is on the axes so far.
+        places = {
+            a.id: (x_span(figure, i, a, data), sets_limits(figure, i, a))
+            for i, axes in enumerate(figure.axes)
+            for a in axes.artists
+            if isinstance(a, FunctionPlot) and a.id not in skipped
+        }
         axs: dict[int, MplAxes] = {}
         ticked: list[tuple[MplAxes, str, AxisSpec]] = []
+        # By (gid, "x" or "y"): the other panels' settings for the same axis.
+        shared: dict[tuple[str, str], list[AxisSpec]] = {}
+        typed: dict[tuple[str, str], list[float] | None] = {}
+        twins: dict[int, MplAxes] = {}
         for i in creation_order(figure):
             axes = figure.axes[i]
             if axes.inset is not None:
@@ -116,8 +275,46 @@ def render(figure: Figure, data: DataProvider, view: View | None = None) -> MplF
                     sharey=axs[partners[1]] if partners[1] is not None else None,
                 )
             ax.set_gid(axes.id)
-            ticked += _draw_axes(axes, ax, data, figure.unit_format, artists)
             axs[i] = ax
+        # All panels exist before the first is drawn, as in the script: adding
+        # one that shares an axis works out the range of what is there.
+        for i in creation_order(figure):
+            axes, ax = figure.axes[i], axs[i]
+            drawn = _draw_axes(
+                axes,
+                ax,
+                data,
+                figure.unit_format,
+                artists,
+                figure.open_frame,
+                figure.decimal_comma,
+                tuple(cuts[axes.id, name] for name in ("x", "y")),
+                typed_limits(figure, i, "x"),
+                places,
+                {field for j, field in dated if j == i},
+                skipped,
+                log_x(figure, i),
+            )
+            _mark_peaks(figure, axes, ax, drawn, data, skipped | unmarked, cuts)
+            if len(drawn) > 2:
+                twins[i] = drawn[2][0]
+            for part, name, _ in drawn:
+                field = "y_right" if part.get_gid().endswith(RIGHT) else name
+                shared[part.get_gid(), name] = sharing_specs(figure, i, field)
+                typed[part.get_gid(), name] = typed_ticks(figure, i, field)
+            ticked += drawn
+
+        # The ranges still to be worked out when drawing starts, as in the
+        # script: reading one here already does it. (Private, as the request
+        # below: nothing public says what is pending.)
+        pending = [(ax, name) for ax, name, _ in ticked if ax._stale_viewlims[name]]
+
+        broken = _break_scales(figure, axs, twins, dated)
+        # The gids and sides of the date axes.
+        date_sides = {
+            (figure.axes[i].id + (RIGHT if field == "y_right" else ""), field[0])
+            for i, field in dated
+        }
 
         # Only now are the automatic ranges known that decide whether a tick
         # step fits. A style with axes.autolimit_mode "round_numbers" rounds
@@ -130,11 +327,33 @@ def render(figure: Figure, data: DataProvider, view: View | None = None) -> MplF
                 ax.set_xlim(xlim)
                 ax.set_ylim(ylim)
         rounded = matplotlib.rcParams["axes.autolimit_mode"] == "round_numbers"
+        # The ticks of broken axes, for the script, which writes them out.
+        broken_ticks: dict[tuple[str, str], tuple] = {}
         for ax, name, spec in ticked:
             interval = ax.get_xlim() if name == "x" else ax.get_ylim()
-            _apply_ticks(ax, name, ticks_that_fit(spec, interval))
-            if rounded:
-                ax.autoscale_view(scalex=name == "x", scaley=name == "y")
+            key = ax.get_gid(), name
+            if key in broken:
+                low, high = sorted(interval)
+                breaks, width, _ = broken[key]
+                visible = sum(b - a for a, b in pieces(breaks, low, high))
+                fitting = ticks_that_fit(spec, (low, low + visible), typed[key])
+                broken_ticks[key] = _set_break_ticks(ax, name, fitting, breaks, width)
+            else:
+                fitting = ticks_that_fit(spec, interval, typed[key])
+            others = shared[key]
+            comma = figure.decimal_comma
+            if key in date_sides:
+                _apply_date_ticks(ax, name, fitting)
+            else:
+                _apply_ticks(ax, name, fitting, comma, others, key in broken)
+
+        if rounded:
+            # Reading the ranges above rounded them for the axes as they were
+            # before the layout. Asked for again, drawing works them out as it
+            # does for the script; after the loop, which reads every range.
+            # Not autoscale(), which would drop the ends the user typed.
+            for ax, name in pending:
+                ax._request_autoscale_view(name)
 
         for i, (hide_x, hide_y) in enumerate(hidden_tick_labels(figure)):
             ax = axs[i]
@@ -149,18 +368,106 @@ def render(figure: Figure, data: DataProvider, view: View | None = None) -> MplF
 
         aligned = aligned_axes(figure)
         if figure.align_labels and aligned:
-            twins = {
-                ax.get_gid(): ax for ax, _, _ in ticked if ax.get_gid().endswith(RIGHT)
-            }
             fig.align_labels(
-                [
-                    ax
-                    for i in aligned
-                    for ax in (axs[i], twins.get(f"{figure.axes[i].id}{RIGHT}"))
-                    if ax is not None
-                ]
+                [ax for i in aligned for ax in (axs[i], twins.get(i)) if ax is not None]
             )
+
+        # Last, when everything to be clipped is there.
+        for i, axes in enumerate(figure.axes):
+            x_breaks, y_breaks = (
+                broken.get((axes.id, n), ([],))[0] for n in ("x", "y")
+            )
+            if x_breaks or y_breaks:
+                frame = not figure.open_frame
+                cut_out(axs[i], x_breaks, y_breaks, twins.get(i), frame)
+    fig.figscribe_breaks = broken
+    fig.figscribe_break_ticks = broken_ticks
     return fig
+
+
+def _break_scales(
+    figure: Figure,
+    axs: dict[int, MplAxes],
+    twins: dict[int, MplAxes],
+    dated: set[tuple[int, str]],
+) -> dict[tuple[str, str], tuple]:
+    """Give each broken axis its scale; returns (breaks drawn, width of their
+    gaps, range if it was automatic) by (gid, "x" or "y"). Panels sharing an
+    axis have one scale between them.
+
+    The gap's width follows from the range the model gives, or that the data
+    fill, so that zooming the preview does not change it.
+    """
+    broken: dict[tuple[str, str], tuple] = {}
+    for i in range(len(figure.axes)):
+        for name in ("x", "y"):
+            group = sharing_group(figure, i, name)
+            if i != group[0] or not (breaks := effective_breaks(figure, i, name)):
+                continue
+            if (i, name) in dated:
+                continue  # no breaks on a date axis
+            first = axs[i]
+            given = any(getattr(figure.axes[j], name).limits for j in group)
+            if given:
+                ends = list(first.get_xlim() if name == "x" else first.get_ylim())
+            else:
+                drawn = [axs[j] for j in group]
+                if name == "x":
+                    drawn += [twins[j] for j in group if j in twins]
+                ends = [
+                    end
+                    for ax in drawn
+                    for end in getattr(ax.dataLim, f"interval{name}")
+                    if np.isfinite(end)
+                ]
+            if not ends:
+                continue
+            low, high = float(min(ends)), float(max(ends))
+            applied = overlapping(breaks, low, high)
+            if not applied or not (width := gap_width(applied, low, high)) > 0:
+                continue
+            set_scale = first.set_xscale if name == "x" else first.set_yscale
+            set_scale("function", functions=squeezed(applied, width))
+            fixed = None
+            if not given:
+                # An automatic range is worked out for the squeezed scale (a
+                # reference line may have settled the linear one already) and
+                # fixed, rounded, so that the script can write it and draws
+                # with the very same numbers.
+                first.autoscale_view(scalex=name == "x", scaley=name == "y")
+                ends = first.get_xlim() if name == "x" else first.get_ylim()
+                fixed = tuple(float(f"{end:.6g}") for end in ends)
+                (first.set_xlim if name == "x" else first.set_ylim)(*fixed)
+            for j in group:
+                broken[figure.axes[j].id, name] = applied, width, fixed
+    return broken
+
+
+def _set_break_ticks(
+    ax: MplAxes, name: str, spec: AxisSpec, breaks: Breaks, width: float
+) -> tuple:
+    """Place the ticks of a broken axis, each one itself: Matplotlib would put
+    them into the gaps. Returns (major, typed labels, minor)."""
+    axis = ax.xaxis if name == "x" else ax.yaxis
+    low, high = ax.get_xlim() if name == "x" else ax.get_ylim()
+    major, labels, minor = break_ticks(
+        breaks,
+        low,
+        high,
+        axis.get_tick_space(),
+        ticks=spec.ticks,
+        labels=spec.tick_labels,
+        step=spec.major_step,
+        parts=spec.minor_divisions,
+        minor=spec.minor_ticks,
+        clear=width,
+    )
+    axis.set_ticks(major, labels=labels)
+    if minor:
+        axis.set_ticks(minor, minor=True)
+    else:
+        axis.minorticks_off()
+    return major, labels, minor
 
 
 def aligned_axes(figure: Figure) -> list[int]:
@@ -200,10 +507,14 @@ def tick_ranges(
     """
     specs = {
         (axes.id, field): spec
-        for axes in figure.axes
+        for index, axes in enumerate(figure.axes)
         for field in ("x", "y", "y_right")
         if (spec := getattr(axes, field)) is not None
-        and (spec.major_step is not None or spec.minor_divisions is not None)
+        and (
+            spec.major_step is not None
+            or spec.minor_divisions is not None
+            or (spec.minor_ticks and len(typed_ticks(figure, index, field) or []) >= 2)
+        )
     }
     ranges = {key: s.limits for key, s in specs.items() if s.limits is not None}
     if len(ranges) == len(specs) or data is None:
@@ -238,35 +549,43 @@ def _draw_axes(
     data: DataProvider,
     unit_format: str,
     artists: Mapping[str, Artist],
+    open_frame: bool = False,
+    comma: bool = False,
+    breaks: tuple[Breaks, Breaks] = ([], []),
+    x_limits: tuple[float, float] | None = None,
+    places: Mapping[str, tuple] | None = None,
+    dated: set[str] = frozenset(),
+    skipped: set[str] = frozenset(),
+    x_log: bool = False,
 ) -> list[tuple[MplAxes, str, AxisSpec]]:
     """Draw one panel; returns its axes whose ticks are still to be placed."""
     if axes.title is not None:
         size = {"fontsize": axes.title_size} if axes.title_size else {}
         ax.set_title(axes.title, **size)
-    _apply_axis(ax, "x", axes.x, unit_format)
-    _apply_axis(ax, "y", axes.y, unit_format)
+    _apply_axis(ax, "x", axes.x, unit_format, "x" in dated)
+    _apply_axis(ax, "y", axes.y, unit_format, "y" in dated)
     right = None
     if axes.y_right is not None:
         right = ax.twinx()
         right.set_gid(f"{axes.id}{RIGHT}")
-        _apply_axis(right, "y", axes.y_right, unit_format)
-    if axes.grid:
-        style = {
-            key: value
-            for key, value in (
-                ("color", axes.grid_color),
-                ("linewidth", axes.grid_linewidth),
-                ("linestyle", axes.grid_linestyle),
-            )
-            if value is not None
-        }
-        ax.grid(True, which=axes.grid_which, axis=axes.grid_axis, **style)
+        if open_frame:
+            right.spines["right"].set_visible(True)  # the frame left it out
+        _apply_axis(right, "y", axes.y_right, unit_format, "y_right" in dated)
+    for style in grid_calls(axes):
+        if style.get("linewidth", 0) is None:  # half the style's
+            style["linewidth"] = matplotlib.rcParams["grid.linewidth"] / 2
+        ax.grid(True, axis=axes.grid_axis, **style)
 
     for artist in axes.artists:
+        if artist.id in skipped:
+            continue  # the list of problems says why
         # Without a right axis, a plot meant for it is drawn against the left
         # one; validate_references reports it.
         target = right if artist.axis == "right" and right is not None else ax
-        _draw_artist(artist, target, data, artists)
+        # The breaks of the y axis are the left one's.
+        cut = breaks if target is ax else (breaks[0], [])
+        place = (places or {}).get(artist.id)
+        _draw_artist(artist, target, data, artists, comma, cut, x_limits, place, x_log)
 
     if axes.legend.visible:
         _draw_legend(axes.legend, ax, right).set_gid(axes.id)
@@ -277,7 +596,9 @@ def _draw_axes(
     return ticked
 
 
-def _apply_axis(ax: MplAxes, name: str, spec: AxisSpec, unit_format: str) -> None:
+def _apply_axis(
+    ax: MplAxes, name: str, spec: AxisSpec, unit_format: str, dates: bool = False
+) -> None:
     axis = ax.xaxis if name == "x" else ax.yaxis
     label = axis_label(spec, unit_format)
     if label is not None:
@@ -289,20 +610,27 @@ def _apply_axis(ax: MplAxes, name: str, spec: AxisSpec, unit_format: str) -> Non
     set_scale, set_lim = (
         (ax.set_xscale, ax.set_xlim) if name == "x" else (ax.set_yscale, ax.set_ylim)
     )
-    if spec.scale == "symlog" and spec.symlog_linthresh is not None:
+    # A new axis is linear, and the script says nothing then either. Setting
+    # "linear" on a shared axis would reset the ticks a panel sharing it has set.
+    if dates:
+        # Numbers are then days since 1970; a date axis has no other scale.
+        (ax.xaxis_date if name == "x" else ax.yaxis_date)()
+    elif spec.scale == "symlog" and spec.symlog_linthresh is not None:
         set_scale("symlog", linthresh=spec.symlog_linthresh)
-    else:
+    elif spec.scale != "linear":
         set_scale(spec.scale)
 
     if spec.limits is not None:
         set_lim(*spec.limits)
+    if spec.inverted:
+        # Not a toggle: panels that share an axis each ask for it.
+        axis.set_inverted(True)
     if spec.ticks is not None:
         axis.set_ticks(spec.ticks, labels=spec.tick_labels)
 
 
-def _apply_ticks(ax: MplAxes, name: str, spec: AxisSpec) -> None:
-    """The tick step, minor ticks and tick numbers, once the range is known."""
-    axis = ax.xaxis if name == "x" else ax.yaxis
+def _locate_ticks(axis, spec: AxisSpec) -> None:
+    """Where the major and minor ticks of an axis go."""
     if spec.ticks is None and spec.major_step is not None:
         axis.set_major_locator(MultipleLocator(spec.major_step))
     how, value = minor_ticks(spec)
@@ -314,17 +642,132 @@ def _apply_ticks(ax: MplAxes, name: str, spec: AxisSpec) -> None:
         axis.minorticks_on()
     else:
         axis.minorticks_off()
-    scaled = scaling(spec)
-    if scaled is not None:
-        axis.set_major_formatter(FuncFormatter(lambda v, _: shown(v, scaled)))
-    if silent_minor_labels(spec):
+
+
+def _apply_ticks(
+    ax: MplAxes,
+    name: str,
+    spec: AxisSpec,
+    comma: bool,
+    shared: list[AxisSpec],
+    broken: bool = False,
+) -> None:
+    """The tick step, minor ticks and tick numbers, once the range is known; on
+    a broken axis the ticks are placed already, and only their numbers are
+    left."""
+    axis = ax.xaxis if name == "x" else ax.yaxis
+    if not broken:
+        _locate_ticks(axis, spec)
+    how, _ = minor_ticks(spec)
+    if scaling(spec) is not None:
+        axis.set_major_formatter(
+            FuncFormatter(lambda value, _: tick_text(value, spec, comma))
+        )
+    elif kind := comma_formatter(spec, comma, shared):
+        _comma_numbers(axis, kind, minor=spec.scale == "log" and how != "off")
+    minor = minor_numbers(spec)
+    if minor == "silent":
         axis.set_minor_formatter(NullFormatter())
+    elif minor == "ours":
+        axis.set_minor_formatter(MinorLogNumbers(axis.get_major_formatter()))
     if spec.tick_size is not None:
         ax.tick_params(axis=name, which="both", labelsize=spec.tick_size)
 
 
+def _apply_date_ticks(ax: MplAxes, name: str, spec: AxisSpec) -> None:
+    """The ticks of a date axis: its own numbers; a tick step, a number format
+    and a factor are for numbers."""
+    axis = ax.xaxis if name == "x" else ax.yaxis
+    if spec.tick_size is not None:  # first: it decides how many labels fit
+        ax.tick_params(axis=name, which="both", labelsize=spec.tick_size)
+    date_ticks(axis, spec)
+    how, value = minor_ticks(spec)
+    if how == "parts":
+        axis.set_minor_locator(AutoMinorLocator(value))
+    elif how == "on":
+        axis.set_minor_locator(AutoMinorLocator())
+    else:
+        axis.minorticks_off()
+
+
+def _comma_numbers(axis, kind: str, minor: bool) -> None:
+    """Matplotlib's own numbers of `axis`, with a decimal comma; `kind` as
+    comma_formatter gives it. `minor` for a log axis, which labels minor ticks
+    too when it spans less than a decade."""
+    if kind == "linear":
+        axis.set_major_formatter(CommaFormatter())
+        return
+    axis.set_major_formatter(CommaLogFormatter())
+    if minor:
+        axis.set_minor_formatter(CommaLogFormatter())
+
+
+def _mark_peaks(
+    figure: Figure,
+    axes: Axes,
+    ax: MplAxes,
+    drawn: list,
+    data: DataProvider,
+    unmarked: set[str],
+    cuts: Mapping[tuple[str, str], Breaks],
+) -> None:
+    """The peaks of the panel's plots that ask for them, once all are drawn."""
+    right = drawn[2][0] if len(drawn) > 2 else None
+    rooms: dict[MplAxes, float] = {}
+    for artist in axes.artists:
+        how = getattr(artist, "peaks", None)
+        if how is None or not artist.visible or artist.id in unmarked:
+            continue
+        on_right = artist.axis == "right" and right is not None
+        target = right if on_right else ax
+        spec = axes.y_right if on_right else axes.y
+        shown = plot_data(artist, data)
+        places = outside_breaks(
+            peaks_of(artist, shown),
+            shown,
+            cuts[axes.id, "x"],
+            [] if on_right else cuts[axes.id, "y"],  # those are the left one's
+        )
+        for x, y in zip(shown.x[places], shown.y[places], strict=True):
+            if how.labels:
+                note = target.annotate(
+                    peak_text(x, how.decimals, figure.decimal_comma),
+                    (x, y),
+                    **peak_label(how.dips),
+                    zorder=artist.zorder,
+                )
+                note.set_in_layout(False)  # a label must not squeeze the panel
+                note.set_gid(artist.id)
+            else:
+                raised = offset_copy(
+                    target.transData,
+                    fig=target.figure,
+                    y=-MARK_OFFSET if how.dips else MARK_OFFSET,
+                    units="points",
+                )
+                (mark,) = target.plot(
+                    x, y, transform=raised, zorder=artist.zorder, **peak_mark(how.dips)
+                )
+                mark.set_gid(artist.id)
+        if places.size and spec.limits is None:
+            room = LABEL_ROOM if how.labels else MARK_ROOM
+            rooms[target] = max(room, rooms.get(target, 0.0))
+    for target, room in rooms.items():  # for what stands at the outermost ones
+        # tight=None: by default margins() would also stop a style such as
+        # "classic" from rounding the limits, of both axes.
+        target.margins(y=room, tight=None)
+
+
 def _draw_artist(
-    artist: Artist, ax: MplAxes, data: DataProvider, artists: Mapping[str, Artist]
+    artist: Artist,
+    ax: MplAxes,
+    data: DataProvider,
+    artists: Mapping[str, Artist],
+    comma: bool = False,
+    cut: tuple[Breaks, Breaks] = ([], []),
+    x_limits: tuple[float, float] | None = None,
+    place: tuple | None = None,
+    x_log: bool = False,
 ) -> None:
     """Draw one artist; `artists` finds the plots that fits and residuals
     refer to, wherever in the figure they are."""
@@ -340,7 +783,7 @@ def _draw_artist(
         raise DataError(f"{artist.label or artist.kind}: {why}")
 
     if isinstance(artist, FITTABLE):
-        _draw_points(artist, ax, data, common, artists)
+        _draw_points(artist, ax, data, common, artists, cut)
     elif isinstance(artist, Histogram):
         values = convert(data(artist.values), artist.x_conversion)
         # np.histogram cannot place NaN or inf; they are left out, like in a fit.
@@ -373,13 +816,15 @@ def _draw_artist(
         # No edge: in the band's own color it would draw a darker outline.
         draw(artist.start, artist.end, color=artist.color, linewidth=0, **common)
     elif isinstance(artist, ImagePlot | ColorMesh):
-        _draw_2d(artist, ax, data, common)
+        _draw_2d(artist, ax, data, common, comma)
     elif isinstance(artist, AllanDeviationPlot):
-        _draw_allan(artist, ax, data, common)
+        _draw_allan(artist, ax, data, common, cut)
+    elif isinstance(artist, FunctionPlot):
+        _draw_function(artist, ax, common, cut, *place, x_log)
     elif isinstance(artist, FitCurve):
-        _draw_fit(artist, ax, data, artists, common)
+        _draw_fit(artist, ax, data, artists, common, cut, x_limits, x_log)
     elif isinstance(artist, ResidualPlot):
-        _draw_residuals(artist, ax, data, artists, common)
+        _draw_residuals(artist, ax, data, artists, common, cut)
     else:
         raise NotImplementedError(
             f"rendering {artist.kind!r} artists is not implemented yet"
@@ -391,7 +836,12 @@ LEFT_OUT_COLOR = "0.7"
 
 
 def _draw_points(
-    artist, ax: MplAxes, data: DataProvider, common: dict, artists: Mapping
+    artist,
+    ax: MplAxes,
+    data: DataProvider,
+    common: dict,
+    artists: Mapping,
+    cut: tuple[Breaks, Breaks],
 ) -> None:
     """A line, scatter or error bar plot. With rows left out: the kept rows as
     styled, the line broken at the left-out ones; the line running on through
@@ -426,10 +876,22 @@ def _draw_points(
     y = columns["y"]
     if not shown.all():
         columns["y"] = np.where(shown, y, np.nan)
-    part = _draw_part(artist, ax, columns, {}, common)
-    part.rows = np.arange(count) if converted.rows is None else converted.rows
+    # Where a line or band would cross a break; none is drawn there.
+    at = crossings(columns["x"], y, *cut)
+    rows = np.arange(count) if converted.rows is None else converted.rows
+    drawn = columns
+    if at.size and getattr(artist, "linestyle", "none") not in NO_LINE:
+        drawn = {name: _apart(values, at) for name, values in columns.items()}
+        rows = np.insert(rows, at, -1)
+    part = _draw_part(artist, ax, drawn, {}, common)
+    part.rows = rows
     if spread is not None:
-        _draw_band(artist, ax, columns["x"], y, spread, shown, part.get_color())
+        x, mid, half, kept_rows = columns["x"], y, spread, shown
+        where = None if shown.all() else shown
+        if at.size:
+            x, mid, half = (_apart(v, at) for v in (x, mid, half))
+            where = None if where is None else np.insert(kept_rows, at, False)
+        _draw_band(artist, ax, x, mid, half, where, part.get_color())
     if shown.all():
         return
     color = artist.left_out_color or LEFT_OUT_COLOR
@@ -438,6 +900,7 @@ def _draw_points(
     if linestyle not in NO_LINE:
         x = columns["x"]
         touching = ~(shown[:-1] & shown[1:]) & used[:-1] & used[1:]
+        touching[at - 1] = False
         width = {"linewidth": artist.linewidth} if hasattr(artist, "linewidth") else {}
         ax.plot(
             _segments(x)[touching].ravel(),
@@ -455,6 +918,11 @@ def _draw_points(
     values["y"] = y[out]
     style = {"color": color, "marker": marker or "none", "linestyle": "none"}
     _draw_part(artist, ax, values, style, apart).rows = np.flatnonzero(out)
+
+
+def _apart(values: np.ndarray, at: np.ndarray) -> np.ndarray:
+    """The values with a NaN before each position of `at`."""
+    return np.insert(np.asarray(values, dtype=float), at, np.nan)
 
 
 def banded(artist) -> bool:
@@ -475,14 +943,14 @@ def band_options(artist) -> dict[str, float]:
     }
 
 
-def _draw_band(artist, ax: MplAxes, x, y, spread, shown, color) -> None:
+def _draw_band(artist, ax: MplAxes, x, y, spread, where, color) -> None:
     """The band of y ± spread, in the plot's color unless it has its own, with
     a gap at the rows not shown."""
     ax.fill_between(
         x,
         y - spread,
         y + spread,
-        where=None if shown.all() else shown,
+        where=where,
         color=artist.band.color or color,
         linewidth=0,
         visible=artist.visible,
@@ -504,7 +972,7 @@ def _inside_fits(artist, artists: Mapping, x: np.ndarray) -> np.ndarray:
             and fit.target == artist.id
             and fit.outside_as_left_out
             and fit.fit_range is not None
-            and fit.result is not None
+            and fit.drawn_result() is not None
         ):
             inside &= in_range(x, fit.fit_range)
     return inside
@@ -608,7 +1076,9 @@ def _draw_annotation(note: Annotation, ax: MplAxes, common: dict) -> None:
     )
 
 
-def _draw_2d(artist, ax: MplAxes, data: DataProvider, common: dict) -> None:
+def _draw_2d(
+    artist, ax: MplAxes, data: DataProvider, common: dict, comma: bool
+) -> None:
     """An image (pixels on a grid) or a colour mesh (cells at given x and y),
     with its colour bar."""
     values = np.asarray(
@@ -648,10 +1118,20 @@ def _draw_2d(artist, ax: MplAxes, data: DataProvider, common: dict) -> None:
     bar = artist.colorbar
     if bar is not None and bar.visible:
         label = {"label": bar.label} if bar.label is not None else {}
-        ax.figure.colorbar(mappable, ax=ax, **label).ax.set_gid(artist.id)
+        colorbar = ax.figure.colorbar(mappable, ax=ax, **label)
+        colorbar.ax.set_gid(artist.id)
+        if comma:
+            kind = "log" if artist.norm == "log" else "linear"
+            _comma_numbers(colorbar.ax.yaxis, kind, minor=True)
 
 
-def _draw_allan(artist: AllanDeviationPlot, ax: MplAxes, data, common) -> None:
+def _draw_allan(
+    artist: AllanDeviationPlot,
+    ax: MplAxes,
+    data,
+    common: dict,
+    cut: tuple[Breaks, Breaks],
+) -> None:
     """σ_y(τ) against τ, computed as the script computes it (figscribe.allan).
 
     A series with gaps is not drawn; validate_references says why.
@@ -665,6 +1145,10 @@ def _draw_allan(artist: AllanDeviationPlot, ax: MplAxes, data, common) -> None:
     if points is None:
         return
     tau, adev, yerr = points
+    at = crossings(tau, adev, *cut)
+    if at.size and artist.linestyle not in NO_LINE:
+        tau, adev = _apart(tau, at), _apart(adev, at)
+        yerr = None if yerr is None else _apart(yerr, at)
     container = ax.errorbar(
         tau,
         adev,
@@ -695,19 +1179,73 @@ CURVE_POINTS = 400
 """Points along a fitted curve: smooth at any print size."""
 
 
+def _samples(low: float, high: float, breaks: Breaks, log: bool):
+    """Where a curve from `low` to `high` is worked out: evenly, on each stretch
+    of a broken x axis so that a short one stays smooth; None if breaks leave
+    nothing of it."""
+    if overlapping(breaks, low, high):
+        parts = curve_parts(low, high, breaks, CURVE_POINTS)
+        if not parts:
+            return None
+        return np.concatenate([np.linspace(*part) for part in parts])
+    return (np.geomspace if log else np.linspace)(low, high, CURVE_POINTS)
+
+
+def _draw_function(
+    function: FunctionPlot,
+    ax: MplAxes,
+    common: dict,
+    cut: tuple[Breaks, Breaks],
+    span: tuple[float, float] | None,
+    sets: str,
+    x_log: bool,
+) -> None:
+    """The formula over `span`; nothing where it cannot be read or there is no
+    range. `sets` says which limits it sets, as `function.sets_limits`."""
+    f = evaluator(function)
+    if f is None or span is None:
+        return
+    low, high = span
+    # From the model: a panel that shares the axis may set its scale only later.
+    xs = _samples(low, high, cut[0], x_log and low > 0)
+    if xs is None:
+        return
+    ys = f(xs)
+    at = crossings(xs, ys, *cut)
+    if at.size:
+        xs, ys = _apart(xs, at), _apart(ys, at)
+    style = {
+        "color": function.color,
+        "linestyle": function.linestyle,
+        "linewidth": function.linewidth,
+    }
+    if sets == "both":
+        ax.plot(xs, ys, **style, **common)
+        return
+    # Added as it is: Matplotlib then leaves the limits to the data.
+    ax.add_artist(Line2D(xs, ys, transform=ax.transData, **style, **common))
+    if sets != "none":  # but nothing else scales this one axis
+        x = sets == "x"
+        ax.update_datalim(np.column_stack([xs, ys]), updatex=x, updatey=not x)
+        ax.autoscale_view(scalex=x, scaley=not x)
+
+
 def _draw_fit(
     fit: FitCurve,
     ax: MplAxes,
     data: DataProvider,
     artists: Mapping[str, Artist],
     common: dict,
+    cut: tuple[Breaks, Breaks],
+    x_limits: tuple[float, float] | None,
+    x_log: bool,
 ) -> None:
-    """The fitted model across its fit range, where there is data, or across
-    all the data; nothing before a fit."""
+    """The fitted model across the ends given to it, else across its fit range,
+    where there is data, or across all the data; nothing before a fit."""
     from figscribe.fit import evaluate, fitted_points
 
     target = _referenced(artists, fit.target, FIT_TARGETS, "fit")
-    if fit.result is None:
+    if fit.drawn_result() is None:
         return
     shown = plot_data(target, data)
     if not fitted_points(shown, getattr(target, "left_out", ()), fit.fit_range).any():
@@ -715,22 +1253,49 @@ def _draw_fit(
     x = shown.x[np.isfinite(shown.x) & shown.used]
     if x.size == 0:
         return
-    low, high = float(x.min()), float(x.max())
-    if fit.fit_range is not None and not fit.extend_curve:
-        low, high = max(fit.fit_range[0], low), min(fit.fit_range[1], high)
-        if not low < high:
-            return
-    log = isinstance(target, AllanDeviationPlot) and ax.get_xscale() == "log"
-    xs = (np.geomspace if log else np.linspace)(low, high, CURVE_POINTS)
+    first, last = float(x.min()), float(x.max())  # where the data begin and end
+    ends = fit.curve_ends(first, last, x_limits)
+    if ends is None:
+        return
+    low, high = ends
+    look = fit.extrapolated_look(ends, (first, last))
+    # Evenly in log x for an Allan deviation, and over ends of the user's, which
+    # may reach across decades.
+    log = (
+        x_log
+        and low > 0
+        and (
+            isinstance(target, AllanDeviationPlot)
+            or fit.given_ends(x_limits) is not None
+        )
+    )
+    xs = _samples(low, high, cut[0], log)
+    if xs is None:
+        return
+    if look:  # both parts reach the data's ends, so there is no gap
+        xs = np.union1d(xs, np.clip([first, last], low, high))
     ys = evaluate(fit.model, fit.result.parameters, xs)
-    ax.plot(
+    at = crossings(xs, ys, *cut)
+    if at.size:
+        xs, ys = _apart(xs, at), _apart(ys, at)
+    measured = ys
+    if look:
+        measured = np.where((xs >= first) & (xs <= last), ys, np.nan)
+    (line,) = ax.plot(
         xs,
-        ys,
+        measured,
         color=fit.color,
         linestyle=fit.linestyle,
         linewidth=fit.linewidth,
         **common,
     )
+    if look:
+        ax.plot(
+            xs,
+            np.where((xs <= first) | (xs >= last), ys, np.nan),
+            **look | {"color": look["color"] or line.get_color()},
+            **common | {"label": "_nolegend_"},
+        )
 
 
 def _draw_residuals(
@@ -739,6 +1304,7 @@ def _draw_residuals(
     data: DataProvider,
     artists: Mapping[str, Artist],
     common: dict,
+    cut: tuple[Breaks, Breaks],
 ) -> None:
     """Data minus fit at every fitted point, with the data's y errors, around
     a dashed zero line."""
@@ -754,7 +1320,7 @@ def _draw_residuals(
             linestyle=residuals.zero_linestyle,
             zorder=1,
         )
-    if fit.result is None:
+    if fit.drawn_result() is None:
         return
     shown = plot_data(target, data)
     x, y, yerr = shown.x, shown.y, shown.yerr
@@ -764,9 +1330,14 @@ def _draw_residuals(
     if not used.all():
         x, y = x[used], y[used]
         yerr = None if yerr is None else yerr[used]
+    left = y - evaluate(fit.model, fit.result.parameters, x)
+    at = crossings(x, left, *cut)
+    if at.size and residuals.linestyle not in NO_LINE:
+        x, left = _apart(x, at), _apart(left, at)
+        yerr = None if yerr is None else _apart(yerr, at)
     container = ax.errorbar(
         x,
-        y - evaluate(fit.model, fit.result.parameters, x),
+        left,
         yerr=yerr,
         color=residuals.color,
         marker=residuals.marker,

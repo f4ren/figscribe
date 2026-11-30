@@ -32,6 +32,7 @@ from figscribe.model import (
     ResidualPlot,
     ScatterPlot,
 )
+from figscribe.model.sharing import x_limits_of
 from figscribe.render.figure import NO_LINE, aligned_axes
 
 Path = tuple[str, ...]
@@ -92,9 +93,22 @@ def _target_reduced(fit: FitCurve, project: Project) -> bool:
         return False
 
 
-GRID = ("grid_axis", "grid_which", "grid_color", "grid_linewidth", "grid_linestyle")
+MINOR_GRID = ("grid_minor_color", "grid_minor_linewidth", "grid_minor_linestyle")
+GRID = (
+    "grid_axis",
+    "grid_which",
+    "grid_color",
+    "grid_linewidth",
+    "grid_linestyle",
+    *MINOR_GRID,
+)
 LEGEND = ("position", "frame", "ncols", "fontsize")
 LEFT_OUT = ("left_out_color", "left_out_marker", "left_out_linestyle")
+EXTRAPOLATED = (
+    "extrapolated_linestyle",
+    "extrapolated_color",
+    "extrapolated_linewidth",
+)
 
 RULES: list[Rule] = [
     Rule(
@@ -102,6 +116,12 @@ RULES: list[Rule] = [
         tuple((name,) for name in GRID),
         "the grid lines are off",
         lambda axes, _: not axes.grid,
+    ),
+    Rule(
+        (Axes,),
+        tuple((name,) for name in MINOR_GRID),
+        "grid lines are only at the major ticks",
+        lambda axes, _: axes.grid_which == "major",
     ),
     Rule(
         (Axes,),
@@ -128,6 +148,12 @@ RULES: list[Rule] = [
         "the figure has fewer than two panels to line up (insets are left out, "
         "and without the automatic layout panels with a color bar)",
         lambda figure, _: not aligned_axes(figure),
+    ),
+    Rule(
+        (Figure,),
+        (("ticks_all_sides",),),
+        "the frame is open: there are no tick marks on the top and right then",
+        lambda figure, _: figure.open_frame,
     ),
     Rule(
         (ResidualPlot,),
@@ -158,6 +184,30 @@ RULES: list[Rule] = [
         tuple((name,) for name in LEFT_OUT),
         "the plot draws fewer points: rows left out are not drawn apart",
         lambda plot, _: plot.reduction is not None,
+    ),
+    Rule(
+        (LinePlot, ScatterPlot, ErrorbarPlot),
+        (("y_conversion",),),
+        "the plot subtracts a baseline and normalises: no unit changes its values",
+        lambda plot, _: plot.baseline is not None and plot.normalize is not None,
+    ),
+    Rule(
+        (LinePlot, ScatterPlot, ErrorbarPlot),
+        (("peaks", "decimals"),),
+        "the peaks are marked without their x",
+        lambda plot, _: not plot.peaks.labels,
+    ),
+    Rule(
+        (LinePlot, ScatterPlot, ErrorbarPlot),
+        (("baseline", "degree"),),
+        "only a polynomial has a degree to choose",
+        lambda plot, _: plot.baseline.shape != "polynomial",
+    ),
+    Rule(
+        (LinePlot, ScatterPlot, ErrorbarPlot),
+        (("smoothing", "order"),),
+        "a moving average has no polynomial",
+        lambda plot, _: plot.smoothing.method != "savgol",
     ),
     Rule(
         (LinePlot, ScatterPlot, ErrorbarPlot),
@@ -213,6 +263,38 @@ RULES: list[Rule] = [
         (("extend_curve",), ("outside_as_left_out",)),
         "the fit uses all the data: set a range in the fit dialog",
         lambda fit, _: fit.fit_range is None,
+    ),
+    Rule(
+        (FitCurve,),
+        (("extend_curve",),),
+        "the curve's ends are given",
+        lambda fit, project: fit.given_ends(x_limits_of(project, fit.id)) is not None,
+    ),
+    Rule(
+        (FitCurve,),
+        tuple((name,) for name in ("mark_extrapolated", *EXTRAPOLATED)),
+        "the curve's ends follow the data",
+        lambda fit, project: fit.given_ends(x_limits_of(project, fit.id)) is None,
+    ),
+    Rule(
+        (FitCurve,),
+        tuple((name,) for name in EXTRAPOLATED),
+        "the part beyond the data is not marked",
+        lambda fit, _: not fit.mark_extrapolated,
+    ),
+    Rule(
+        (FitCurve,),
+        (("curve_range",),),
+        "the curve goes to the axis limits",
+        lambda fit, project: (
+            fit.curve_to_limits and x_limits_of(project, fit.id) is not None
+        ),
+    ),
+    Rule(
+        (FitCurve,),
+        (("curve_to_limits",),),
+        "the x axis has no typed range",
+        lambda fit, project: x_limits_of(project, fit.id) is None,
     ),
     Rule(
         (FitCurve,),

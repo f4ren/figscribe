@@ -42,6 +42,7 @@ from PySide6.QtWidgets import (
     QMenu,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QToolButton,
     QVBoxLayout,
     QWidget,
@@ -50,8 +51,17 @@ from PySide6.QtWidgets import (
 from figscribe.commands import CommandError, Macro, SetField, find
 from figscribe.convert import linear, scaled
 from figscribe.fit import FitError, refit, residuals
+from figscribe.function import names as formula_names
+from figscribe.function import set_expression
 from figscribe.gui import theme
 from figscribe.gui.axisform import AXIS_TITLES, AxisForm, axis_summary
+from figscribe.gui.dates import (
+    axis_on_dates,
+    date_label,
+    date_number,
+    date_pair,
+    places_on_dates,
+)
 from figscribe.gui.document import AXIS_FIELDS, Document, axis_id, split_axis
 from figscribe.gui.effect import without_effect
 from figscribe.gui.markers import LIKE_THE_PLOT, marker_icon
@@ -69,12 +79,17 @@ from figscribe.gui.numbers import number, numbers, whole
 from figscribe.gui.path import path_to
 from figscribe.gui.widgets import Section, TextBox, label
 from figscribe.io.errors import DataError
+from figscribe.io.files import resolve_path
+from figscribe.io.hdf5file import listed
 from figscribe.io.refresh import read_differently, reading_options
+from figscribe.io.sheetfile import column_letters, sheet_names
 from figscribe.model import (
+    FILE_SOURCES,
     AllanDeviationPlot,
     ArrayRef,
     Axes,
     AxisSpec,
+    Baseline,
     Colorbar,
     ColumnRef,
     Conversion,
@@ -83,19 +98,28 @@ from figscribe.model import (
     Figure,
     FitCurve,
     FitResult,
+    FunctionPlot,
+    Histogram,
     PanelLabels,
+    Peaks,
     PredefinedFit,
     Project,
     Reduction,
+    Smoothing,
 )
 from figscribe.model.styles import style_problem
+from figscribe.model.timeaxes import time_columns_of
 from figscribe.render.figure import style_context
 from figscribe.render.ticks import PREFIXES
 from figscribe.units import (
     ALLAN_POINTS,
     CONVERTIBLE,
+    PROCESSING,
+    changed_smoothing,
+    default_smoothing,
     set_allan_field,
     set_conversion,
+    set_processing,
     set_range,
 )
 
@@ -108,10 +132,13 @@ SKIPPED = {
     "axes": "panels are added, moved and removed in the outline and the preview",
     "artists": "plots are added, moved and removed in the outline",
     "columns": "read from the file on import and listed in the outline",
+    "time_columns": "which columns are dates, found when the file is read",
+    "trim_times": "how the dates of a text file are written, found on import",
     "model": "chosen in the fit dialog",
     "initial_values": "set in the fit dialog",
     "fit_range": "set in the fit dialog, since the fit is run again",
     "left_out": "points are left out by right-clicking them in the preview",
+    "breaks": "a row for each break in the axis form, and the preview's menu",
     "fixed": "set in the fit dialog, beside the start values",
     "parameter_bounds": "set in the fit dialog, beside the start values",
     "result": "computed by the fit and shown in the fit dialog",
@@ -119,9 +146,11 @@ SKIPPED = {
 """Fields with no editor here, and why."""
 
 READ_ONLY = {
-    "path": "set by importing the file or locating it again",
+    "path": "set by importing, locating or using another file",
     "sha256": "the file's fingerprint, taken on import",
     "row_count": "counted on import",
+    "first_column": "where the table starts, found when the file is read",
+    "holds": "what is at the dataset's path, found when the file is read",
     "target": "the plot a fit or its residuals belong to, set when added",
     "parent": "the panel an inset sits in, set when it is added",
 }
@@ -149,6 +178,8 @@ COLOR_FIELDS = {
     "color",
     "edgecolor",
     "grid_color",
+    "grid_minor_color",
+    "extrapolated_color",
     "left_out_color",
     "zero_color",
     "background",
@@ -172,7 +203,10 @@ OPTIONAL_PARTS: dict[str, type[BaseModel]] = {
     "colorbar": Colorbar,
     "panel_labels": PanelLabels,
     "band": ErrorBand,
+    "baseline": Baseline,
+    "smoothing": Smoothing,
     "reduction": Reduction,
+    "peaks": Peaks,
 }
 """Optional nested models switched on and off with a check box; when on, their
 fields get a section of their own."""
@@ -184,6 +218,8 @@ def spec_for(name: str, annotation: Any) -> Spec | None:
         return Spec("bins")
     if name in OPTIONAL_PARTS:
         return Spec("part", model=OPTIONAL_PARTS[name])
+    if name == "ranges":
+        return Spec("ranges")
     if name in CONVERSIONS:
         return Spec("conversion", optional=True)
     optional = False
@@ -209,6 +245,8 @@ def spec_for(name: str, annotation: Any) -> Spec | None:
         return Spec("float", optional)
     if annotation is str:
         return Spec("color" if name in COLOR_FIELDS else "text", optional)
+    if name == "parameters" and annotation == dict[str, float]:
+        return Spec("values", optional)
     if origin is tuple and args == (float,) * 4:
         return Spec("quad", optional)
     if origin is tuple and args == (float, float):
@@ -227,7 +265,11 @@ def spec_for(name: str, annotation: Any) -> Spec | None:
 
 
 SECTIONS = {
+    "baseline": "Data",
+    "smoothing": "Data",
+    "normalize": "Data",
     "reduction": "Data",
+    "peaks": "Data",
     "x_conversion": "Data",
     "y_conversion": "Data",
     "x_range": "Data",
@@ -248,6 +290,7 @@ SECTIONS = {
     "height_mm": "Format",
     "dpi": "Format",
     "unit_format": "Text",
+    "decimal_comma": "Text",
     "stylesheet": "Format",
     "title": "Title and axes",
     "title_size": "Title and axes",
@@ -257,8 +300,12 @@ SECTIONS = {
     "grid_color": "Grid",
     "grid_linewidth": "Grid",
     "grid_linestyle": "Grid",
+    "grid_minor_color": "Grid",
+    "grid_minor_linewidth": "Grid",
+    "grid_minor_linestyle": "Grid",
     "font_size": "Text",
     "tick_direction": "Ticks and frame",
+    "open_frame": "Ticks and frame",
     "ticks_all_sides": "Ticks and frame",
     "align_labels": "Text",
     "frame_width": "Widths and lengths",
@@ -269,6 +316,8 @@ SECTIONS = {
     "panel_labels": "Text",
     "path": "File",
     "sha256": "File",
+    "first_column": "File",
+    "holds": "File",
     "label": "Legend",
     "visible": "More",
     "zorder": "More",
@@ -309,7 +358,10 @@ SECTION_NAMES = {
     "colorbar": "Color bar",
     "panel_labels": "Panel labels",
     "band": "Error band",
+    "baseline": "Baseline",
+    "smoothing": "Smoothing",
     "reduction": "Fewer points",
+    "peaks": "Peaks",
     "layout": "Panel layout",
     "inset": "Place in panel",
 }
@@ -348,8 +400,12 @@ BASIC = {
         "y",
         "x_conversion",
         "y_conversion",
+        "normalize",
         "x_range",
+        "baseline",
+        "smoothing",
         "reduction",
+        "peaks",
         "color",
         "marker",
         "markersize",
@@ -367,8 +423,12 @@ BASIC = {
         "y",
         "x_conversion",
         "y_conversion",
+        "normalize",
         "x_range",
+        "baseline",
+        "smoothing",
         "reduction",
+        "peaks",
         "color",
         "edgecolor",
         "marker",
@@ -386,8 +446,12 @@ BASIC = {
         "yerr",
         "x_conversion",
         "y_conversion",
+        "normalize",
         "x_range",
+        "baseline",
+        "smoothing",
         "reduction",
+        "peaks",
         "color",
         "marker",
         "markersize",
@@ -437,6 +501,12 @@ BASIC = {
         "linestyle",
         "linewidth",
         "extend_curve",
+        "curve_range",
+        "curve_to_limits",
+        "mark_extrapolated",
+        "extrapolated_linestyle",
+        "extrapolated_color",
+        "extrapolated_linewidth",
         "outside_as_left_out",
     ),
     "ResidualPlot": (
@@ -466,6 +536,16 @@ BASIC = {
         "label",
         "orientation",
         "at",
+        "axis",
+        "color",
+        "linestyle",
+        "linewidth",
+    ),
+    "FunctionPlot": (
+        "label",
+        "expression",
+        "parameters",
+        "curve_range",
         "axis",
         "color",
         "linestyle",
@@ -501,9 +581,11 @@ BASIC = {
         "stylesheet",
         "font_size",
         "unit_format",
+        "decimal_comma",
         "align_labels",
         "panel_labels",
         "tick_direction",
+        "open_frame",
         "ticks_all_sides",
         "frame_width",
         "tick_width",
@@ -521,6 +603,9 @@ BASIC = {
         "grid_color",
         "grid_linewidth",
         "grid_linestyle",
+        "grid_minor_color",
+        "grid_minor_linewidth",
+        "grid_minor_linestyle",
     ),
 }
 """The settings shown at first, per kind of object, apart from its data and
@@ -543,6 +628,8 @@ COLLAPSED = {
 folds with a click on its title, and stays as the user left it."""
 
 PLACEHOLDERS = {
+    "prominence": "a tenth of the span",
+    "decimals": "4 digits",
     "band.color": "the plot's",
     "left_out_note": "no reason given",
     "left_out_color": "light grey",
@@ -553,6 +640,11 @@ PLACEHOLDERS = {
     "edgecolor": "automatic",
     "grid_color": "automatic",
     "grid_linewidth": "default",
+    "grid_minor_color": "as the major lines",
+    "curve_range": "as the data",
+    "extrapolated_color": "as the curve",
+    "extrapolated_linewidth": "as the curve",
+    "grid_minor_linewidth": "default",
     "linewidth": "default",
     "frame_width": "default",
     "tick_width": "default",
@@ -599,6 +691,16 @@ TIPS = {
     "none.",
     "left_out_linestyle": "How the line runs on through the rows left out, in "
     "their color: like the plot's, another style, or none for a gap.",
+    "curve_range": "Draw the fitted curve from one x to another, which may reach "
+    "beyond the data to extrapolate; the fit does not change.",
+    "curve_to_limits": "Draw the curve across the range typed on the x axis.",
+    "mark_extrapolated": "Draw the curve differently where it leaves the data, "
+    "which no points back.",
+    "extrapolated_linestyle": "Line style of the curve beyond the data.",
+    "extrapolated_color": "Color of the curve beyond the data; empty keeps the "
+    "curve's.",
+    "extrapolated_linewidth": "Line width of the curve beyond the data; empty "
+    "keeps the curve's.",
     "extend_curve": "Draw the fitted curve across all the data, not only over the "
     "points it was fitted to.",
     "name": "Shown in the contents list and used for the file names of exports.",
@@ -607,12 +709,18 @@ TIPS = {
     "height_mm": "Height of the whole figure as printed.",
     "dpi": "Resolution of PNG exports; PDF and SVG stay sharp at any size.",
     "unit_format": "How a unit is joined to an axis label.",
+    "decimal_comma": "Write the numbers along every axis and color bar with a "
+    "decimal comma, 1,5 instead of 1.5. Legends, notes, fit results and typed "
+    "tick labels stay as written.",
     "stylesheet": "A Matplotlib style sheet the figure starts from.",
     "font_size": "Base font size; labels, numbers and legend scale with it.",
     "tick_direction": "Whether tick marks point into the plot, out of it, or both.",
     "align_labels": "Put the axis labels of panels in one column or row on one "
     "line, whatever the width of their numbers. Insets and color bars are left "
     "out.",
+    "open_frame": "Draw only the left and bottom axis, without the frame or tick "
+    "marks on the top and right edge of every panel. A panel with a right y axis "
+    "keeps that axis.",
     "ticks_all_sides": "Tick marks also on the top and right edge of every "
     "panel; the numbers stay at the bottom and left.",
     "frame_width": "Line width of the frame around every panel; empty keeps "
@@ -635,6 +743,12 @@ TIPS = {
     "grid_linewidth": "Width of the grid lines; empty keeps the style's 0.8 pt.",
     "grid_linestyle": "How the grid lines are drawn: solid, dashed, dotted or "
     "dash-dotted.",
+    "grid_minor_color": "Color of the grid lines at the minor ticks; empty "
+    "takes the grid color.",
+    "grid_minor_linewidth": "Width of the minor grid lines; empty makes them "
+    "half as thick as the major ones, or as the grid width if shown alone.",
+    "grid_minor_linestyle": "How the minor grid lines are drawn; empty as the "
+    "other grid lines.",
     "row": "Grid row of the panel, counted from 1 at the top.",
     "col": "Grid column of the panel, counted from 1 at the left.",
     "rowspan": "How many grid rows the panel covers.",
@@ -659,6 +773,14 @@ TIPS = {
     "background": "Fill behind the note, for reading it over a grid or a plot; "
     "empty draws none.",
     "ReferenceLine.color": "A name such as gray or tab:orange, or a code such as "
+    "#1f77b4.",
+    "FunctionPlot.expression": "A formula in x as for an own fit, such as "
+    "a * exp(-x / tau), in the numbers the axes show: a unit change does not "
+    "change it.",
+    "FunctionPlot.parameters": "The value of every other name in the formula.",
+    "FunctionPlot.curve_range": "Draw it from one x to another; empty takes the "
+    "x range typed on the axis, or else that of the data.",
+    "FunctionPlot.color": "A name such as gray or tab:orange, or a code such as "
     "#1f77b4.",
     "ShadedSpan.color": "A name such as gray or tab:orange, or a code such as "
     "#1f77b4; the opacity keeps it light.",
@@ -732,6 +854,31 @@ TIPS = {
     "PanelLabels.style": "How the letters are written.",
     "band": "Shade the y errors as a band around the line instead of drawing bars, "
     "for dense data; x errors stay bars.",
+    "peaks": "Mark the peaks of the values shown, with their x.",
+    "Peaks.prominence": "How far a peak must stand out from its surroundings, "
+    "in the y unit shown.",
+    "Peaks.distance": "Of two peaks closer than this many points only the "
+    "higher is marked.",
+    "Peaks.dips": "Mark the dips instead, as in a transmission spectrum.",
+    "Peaks.labels": "Write each peak's x beside it; off marks the peaks with "
+    "triangles.",
+    "Peaks.decimals": "Decimals of the x written at a peak.",
+    "baseline": "Subtract a curve fitted to the y values: an offset, a drift or "
+    "a background under peaks. Fits use what is left.",
+    "Baseline.shape": "The curve that is fitted and subtracted.",
+    "Baseline.degree": "Degree of the polynomial.",
+    "Baseline.ranges": "The stretches of x, in the unit shown, that the curve is "
+    "fitted to: those without peaks, such as 0 to 5, 15 to 20.",
+    "normalize": "Divide the y values by their maximum or by the area under "
+    "them, after smoothing. The y axis loses its unit.",
+    "smoothing": "Smooth the y values over their neighbours in the file's order. "
+    "The data file stays as it is; fits use the smoothed values.",
+    "Smoothing.method": "Savitzky–Golay fits a polynomial in each window and "
+    "keeps the height and width of peaks better; the moving average takes the "
+    "mean of the window.",
+    "Smoothing.window": "Points in the window, an odd number. The data should be "
+    "evenly spaced in x.",
+    "Smoothing.order": "Order of the polynomial, below the number of points.",
     "reduction": "Draw fewer points: groups of rows averaged or thinned. The data "
     "file stays as it is; the figure, the export and the script show the reduced "
     "points, and fits use them.",
@@ -778,8 +925,14 @@ TIPS = {
     "without names.",
     "skip_rows": "Lines between the names and the numbers, such as a line of units.",
     "comment": "Lines starting with this are ignored; empty for none.",
-    "dataset": "Where the data lies inside the HDF5 file, e.g. /run3/voltage.",
+    "dataset": "Which group or dataset of the HDF5 file to read, such as /run3.",
     "array": "Which array of the .npz archive to plot.",
+    "sheet": "Which sheet of the file to read.",
+    "SheetSource.header_row": "The row with the column names, numbered as in the "
+    "spreadsheet; empty for a sheet without names.",
+    "SheetSource.skip_rows": "Rows between the names and the numbers, such as a "
+    "row of units.",
+    "SheetSource.decimal": "The decimal mark of numbers the file stores as text.",
     "x_conversion": "Show x in another unit: min, h or days for times measured in s, "
     "ms, another factor, or a formula such as x / 60 - 273.15. The axis, the "
     "plot's range, its fits and the lines and notes on the axis follow.",
@@ -833,16 +986,28 @@ UNITS = [
     ("ms (× 1000)", 1000.0, "ms"),
 ]
 """The units a plot's values are most often shown in: times measured in s."""
+TIME_UNITS = [
+    ("s since the start", 1.0, "s"),
+    ("min since the start", 1 / 60, "min"),
+    ("h since the start", 1 / 3600, "h"),
+    ("days since the start", 1 / 86400, "days"),
+    ("ms since the start", 1000.0, "ms"),
+]
+"""The units a column of dates is shown in: counted from its start."""
 OTHER_FACTOR = "another factor"
 FORMULA = "a formula"
 
 CAPTIONS = {
+    ("Peaks", "distance"): "Points apart",
+    ("Peaks", "labels"): "Write x",
+    ("Smoothing", "method"): "Method",
     ("PanelLabels", "fontsize"): "Letter size (pt)",
     ("LinePlot", "label"): "Legend entry",
     ("ScatterPlot", "label"): "Legend entry",
     ("ErrorbarPlot", "label"): "Legend entry",
     ("ReferenceLine", "label"): "Legend entry",
     ("ShadedSpan", "label"): "Legend entry",
+    ("FunctionPlot", "label"): "Legend entry",
     ("FitCurve", "label"): "Legend entry",
     ("Histogram", "label"): "Legend entry",
     ("AllanDeviationPlot", "label"): "Legend entry",
@@ -909,8 +1074,12 @@ PLOT_SECTIONS = {
     "yerr": "Label and data",
     "x_conversion": "Units and rows",
     "y_conversion": "Units and rows",
+    "normalize": "Units and rows",
     "x_range": "Units and rows",
+    "baseline": "Units and rows",
+    "smoothing": "Units and rows",
     "reduction": "Units and rows",
+    "peaks": "Units and rows",
     "color": "Look",
     "edgecolor": "Look",
     "marker": "Look",
@@ -950,6 +1119,16 @@ ELEMENT_SECTIONS = {
         "linestyle": "Look",
         "linewidth": "Look",
     },
+    "FunctionPlot": {
+        "label": "Label and data",
+        "expression": "Label and data",
+        "parameters": "Label and data",
+        "curve_range": "Label and data",
+        "axis": "Label and data",
+        "color": "Look",
+        "linestyle": "Look",
+        "linewidth": "Look",
+    },
     "ShadedSpan": {
         "label": "Label and data",
         "orientation": "Label and data",
@@ -967,6 +1146,12 @@ ELEMENT_SECTIONS = {
         "linestyle": "Look",
         "linewidth": "Look",
         "extend_curve": "Look",
+        "curve_range": "Look",
+        "curve_to_limits": "Look",
+        "mark_extrapolated": "Look",
+        "extrapolated_linestyle": "Look",
+        "extrapolated_color": "Look",
+        "extrapolated_linewidth": "Look",
         "outside_as_left_out": "Look",
     },
     "Histogram": {
@@ -1052,7 +1237,15 @@ IN_THE_ORDER_OF_BASIC = {"Figure", *PLOT_KINDS, *ELEMENT_SECTIONS}
 """Kinds of object whose settings are shown in the order of `BASIC`, not of the
 model, so that what belongs together is next to each other."""
 
-INLINE = {"panel_labels", "band", "reduction", "colorbar"}
+INLINE = {
+    "panel_labels",
+    "band",
+    "baseline",
+    "smoothing",
+    "reduction",
+    "peaks",
+    "colorbar",
+}
 """Optional parts whose settings follow their check box in its own section
 instead of having a section of their own."""
 
@@ -1144,6 +1337,8 @@ class PropertyPanel(QScrollArea):
         """The range an axis shows right now; the window asks the preview."""
         self.edit_fit: Callable[[str], None] = lambda fit_id: None
         """Opens the fit dialog on a fit that is there; the window does."""
+        self.use_another_file: Callable[[str], None] = lambda source_id: None
+        """Takes another file in a data file's place; the window does."""
         self._folded: dict[tuple[str, str], bool] = {}
         """Whether the user left a section folded, by kind of object and title;
         until then it starts as `COLLAPSED` says. Kept while the program runs."""
@@ -1378,20 +1573,30 @@ class PropertyPanel(QScrollArea):
         plots drawn against it, a data file is read again when how it is
         read changes, and units and a range keep the plot's axis and fits in
         step."""
+        if path[0] in PROCESSING and isinstance(obj, CONVERTIBLE):
+            data = self.document.data
+            if path == ("smoothing",):
+                value = default_smoothing(obj, data) if value else None
+            elif path == ("baseline",):
+                value = Baseline() if value else None
+            elif path[0] == "smoothing" and len(path) == 2:
+                changed = changed_smoothing(obj.smoothing, path[1], value)
+                value = _checked(Smoothing, changed, path[1])
+            elif path[0] == "baseline" and len(path) == 2:
+                changed = {**obj.baseline.model_dump(), path[1]: value}
+                value = _checked(Baseline, changed, path[1])
+            return set_processing(self.document.project, obj.id, path[0], value, data)
         if path[0] in CONVERSIONS and isinstance(obj, CONVERTIBLE):
             conversion = value
             if len(path) == 2:
                 current = getattr(obj, path[0]).model_dump()
-                try:
-                    conversion = Conversion.model_validate({**current, path[1]: value})
-                except ValidationError as exc:
-                    reason = "; ".join(
-                        e["msg"].removeprefix("Value error, ") for e in exc.errors()
-                    )
-                    raise CommandError(f"{field_name(path[1])}: {reason}") from None
+                changed = {**current, path[1]: value}
+                conversion = _checked(Conversion, changed, path[1])
             data = self.document.data
             axis = path[0][0]
             return set_conversion(self.document.project, obj.id, axis, conversion, data)
+        if path == ("expression",) and isinstance(obj, FunctionPlot):
+            return set_expression(self.document.project, obj.id, value)
         if path == ("x_range",) and isinstance(obj, CONVERTIBLE):
             return set_range(self.document.project, obj.id, value, self.document.data)
         if (
@@ -1417,6 +1622,10 @@ class PropertyPanel(QScrollArea):
                     "Letter the panels", [SetField(obj.id, path, PanelLabels())]
                 )
             return Macro("Remove the panel labels", [SetField(obj.id, path, None)])
+        if path == ("peaks",):
+            if value:
+                return Macro("Mark the peaks", [SetField(obj.id, path, Peaks())])
+            return Macro("Remove the peak marks", [SetField(obj.id, path, None)])
         if path == ("reduction",):
             if value:
                 return Macro("Draw fewer points", [SetField(obj.id, path, Reduction())])
@@ -1465,7 +1674,14 @@ class PropertyPanel(QScrollArea):
         oid = self.document.selected
         if len(self.document.selection) > 1:
             return ("several", tuple(self.document.selection))
-        return ("axis", oid) if split_axis(oid) else _shape(obj)
+        axis = split_axis(oid)
+        project = self.document.project
+        if axis:
+            return ("axis", oid, axis_on_dates(project, *axis))
+        # What is typed as dates and which units are offered follow the data.
+        dates = places_on_dates(project, obj) if hasattr(obj, "axis") else ()
+        times = tuple(_of_times(project, obj, name) for name in CONVERSIONS)
+        return (_shape(obj), dates, times)
 
     def _several(self) -> list[BaseModel]:
         """The plots selected together; empty while one object or none is."""
@@ -1576,7 +1792,8 @@ class PropertyPanel(QScrollArea):
         self._show_path()
         axis = split_axis(self.document.selected)
         if axis is not None:
-            kicker, title = AXIS_TITLES[axis[1]], axis_summary(obj)
+            dated = axis_on_dates(self.document.project, *axis)
+            kicker, title = AXIS_TITLES[axis[1]], axis_summary(obj, dated)
         else:
             kicker, title = _describe(obj, self.document)
         self._kicker.setText(kicker.upper())
@@ -1643,6 +1860,8 @@ class PropertyPanel(QScrollArea):
                 self._row(form, obj, (name,))
                 if name in INLINE and getattr(obj, name) is not None:
                     self._nested(form, getattr(obj, name), (name,))
+            if title == "File" and isinstance(obj, FILE_SOURCES):
+                self._another_file_link(form, obj.id)
             if title in titles:
                 name = titles[title]
                 self._nested(form, getattr(obj, name), (name,))
@@ -1689,7 +1908,10 @@ class PropertyPanel(QScrollArea):
         spec = spec_for(name, type(obj).model_fields[name].annotation)
         if spec is None:
             return
-        editor = make_editor(spec, path, self)
+        if name in CONVERSIONS and _of_times(self.document.project, obj, name):
+            editor = ConversionEditor(spec, path, self, times=True)
+        else:
+            editor = make_editor(spec, path, self)
         editor.show(value)
         self.editors[path] = editor
         text = CAPTIONS.get((type(obj).__name__, name))
@@ -1704,10 +1926,12 @@ class PropertyPanel(QScrollArea):
             editor.widget.setToolTip(tip)
         form.addRow(caption, editor.widget)
         if name in CONVERSIONS and value is not None:
-            # τ of an Allan deviation starts at τ0 whatever: nothing to start.
-            if not isinstance(obj, AllanDeviationPlot):
+            times = _of_times(self.document.project, obj, name)
+            # τ of an Allan deviation starts at τ0 whatever, and dates always
+            # count from their start: nothing to start.
+            if not isinstance(obj, AllanDeviationPlot) and not times:
                 self._row(form, value, (*path, "from_start"))
-            kind = _kind_of_conversion(value)
+            kind = _kind_of_conversion(value, times)
             if kind == FORMULA:
                 self._row(form, value, (*path, "formula"))
                 self._row(form, value, (*path, "unit"))
@@ -1723,7 +1947,10 @@ class PropertyPanel(QScrollArea):
             spec = getattr(axes, field)
             if spec is None:
                 continue
-            text = f"{AXIS_TITLES[field].capitalize()}\n{axis_summary(spec)}  ›"
+            summary = axis_summary(
+                spec, axis_on_dates(self.document.project, axes.id, field)
+            )
+            text = f"{AXIS_TITLES[field].capitalize()}\n{summary}  ›"
             link = QPushButton(text)
             link.setObjectName("axisLink")
             link.setToolTip(f"Range, ticks and label of the {AXIS_TITLES[field]}")
@@ -1732,6 +1959,17 @@ class PropertyPanel(QScrollArea):
             )
             self.axis_links[field] = link
             form.addRow(link)
+
+    def _another_file_link(self, form: QFormLayout, source_id: str) -> None:
+        link = QPushButton("Use another file…")
+        link.setObjectName("link")
+        link.setToolTip(
+            "Draw the same figure with a different data file, read the same way"
+        )
+        link.clicked.connect(lambda: self.use_another_file(source_id))
+        link.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        self.another_file_button = link
+        form.addRow(QLabel(), link)  # under the file's name
 
     def _fit_card(self, fit: FitCurve) -> QWidget:
         holder = QWidget()
@@ -1895,6 +2133,47 @@ class PartEditor(CheckEditor):
         super().show(value is not None)
 
 
+class ValuesEditor(Editor):
+    """A number for every name in a function's formula, under its name."""
+
+    def __init__(self, spec, path, panel):
+        super().__init__(spec, path, panel)
+        function = find(panel.document.project, self.oid)
+        empty = "none: the formula has its numbers"
+        try:
+            found = formula_names(function.expression)
+        except CommandError:
+            found, empty = [], "the formula cannot be read"
+        self.widget = QWidget()
+        form = QFormLayout(self.widget)
+        form.setContentsMargins(0, 0, 0, 0)
+        self.lines: dict[str, QLineEdit] = {}
+        for name in found:
+            line = QLineEdit()
+            line.editingFinished.connect(lambda n=name: self._finish(n))
+            form.addRow(label(name, "value"), line)
+            self.lines[name] = line
+        if not found:
+            form.addRow(label(empty, "hint"))
+
+    def show(self, value: Any) -> None:
+        self.value = dict(value)
+        for name, line in self.lines.items():
+            line.setText(f"{self.value.get(name, 1.0):g}")
+
+    def _finish(self, name: str) -> None:
+        text = self.lines[name].text().strip()
+        if text == f"{self.value.get(name, 1.0):g}":
+            return
+        try:
+            typed = number(text)
+        except ValueError as exc:
+            self.panel.report(f"{name}: {exc}")
+            self.show(self.value)
+            return
+        self.commit({**self.value, name: typed})
+
+
 class ChoiceEditor(Editor):
     """A fixed set of values: literals, or the columns of the data sources."""
 
@@ -1938,6 +2217,8 @@ class TextEditor(Editor):
     def show(self, value: Any) -> None:
         self.value = value
         self.line.setText(self._text(value))
+        if self.path == ("expression",):
+            self.line.setCursorPosition(0)  # a long formula from its start
 
     def _text(self, value: Any) -> str:
         return "" if value is None or value is SEVERAL else self.format(value)
@@ -1994,6 +2275,13 @@ CHOICES = {
         ("both", "both"),
     ],
 }
+BASELINE_SHAPES = [
+    ("constant", "constant"),
+    ("straight line", "linear"),
+    ("polynomial", "polynomial"),
+]
+SMOOTHING_METHODS = [("Savitzky–Golay", "savgol"), ("moving average", "moving")]
+CHOICES["normalize"] = [("maximum = 1", "max"), ("area = 1", "area")]
 CHOICES["method"] = [
     ("mean of n rows", "mean"),
     ("median of n rows", "median"),
@@ -2001,7 +2289,9 @@ CHOICES["method"] = [
     ("mean over x intervals", "interval"),
 ]
 CHOICES["grid_linestyle"] = [s for s in LINESTYLES if s[1] != "none"]
+CHOICES["grid_minor_linestyle"] = CHOICES["grid_linestyle"]
 CHOICES["zero_linestyle"] = CHOICES["grid_linestyle"]
+CHOICES["extrapolated_linestyle"] = CHOICES["grid_linestyle"]
 CHOICES["data_type"] = [("fractional frequency", "frequency"), ("phase (s)", "phase")]
 CHOICES["taus"] = [
     ("octaves: 1, 2, 4, 8 …", "octave"),
@@ -2021,11 +2311,13 @@ CHOICES["tick_direction"] = [
 ]
 NONE_TEXT = {
     "stylesheet": "Matplotlib's default",
+    "normalize": "no",
     "x_conversion": "as in the file",
     "y_conversion": "as in the file",
     "tick_direction": "style default",
     "time": "the sample interval below",
     "grid_linestyle": "style default",
+    "grid_minor_linestyle": "as the major lines",
     "prefix": "as in the data",
     "marker": "No marker",
     "left_out_marker": "No marker",
@@ -2176,9 +2468,21 @@ class FieldsEditor(Editor):
     """Several numbers, each in a field of its own with a small label;
     `combine` turns what is typed (None for an empty field) into the value."""
 
-    def __init__(self, spec, path, panel, labels, placeholder, combine):
+    def __init__(
+        self,
+        spec,
+        path,
+        panel,
+        labels,
+        placeholder,
+        combine,
+        parse=None,
+        format_=None,
+    ):
         super().__init__(spec, path, panel)
         self.combine = combine
+        self.parse = parse or number
+        self.format = format_ or "{:g}".format
         self.widget = QWidget()
         row = QHBoxLayout(self.widget)
         row.setContentsMargins(0, 0, 0, 0)
@@ -2197,14 +2501,14 @@ class FieldsEditor(Editor):
         self.value = value
         values = list(value) if value is not None else []
         for i, line in enumerate(self.lines):
-            text = f"{values[i]:g}" if i < len(values) else ""
+            text = self.format(values[i]) if i < len(values) else ""
             # What the greyed-out placeholder already says is left empty.
             line.setText("" if text == line.placeholderText() else text)
 
     def _finish(self) -> None:
         texts = [line.text().strip() for line in self.lines]
         try:
-            value = self.combine([number(t) if t else None for t in texts])
+            value = self.combine([self.parse(t) if t else None for t in texts])
         except ValueError as exc:
             self.panel.report(f"{field_name(self.path[-1])}: {exc}")
             return  # left as typed, to be completed
@@ -2233,11 +2537,15 @@ class ConversionEditor(Editor):
     """The unit a plot's x or y is shown in: as in the file, one of the
     common units, another factor or a formula, which is then typed below."""
 
-    def __init__(self, spec, path, panel):
+    def __init__(self, spec, path, panel, times: bool = False):
         super().__init__(spec, path, panel)
+        self.times = times
+        """The column holds dates: they are shown as dates, or as the time
+        since their start."""
+        units = TIME_UNITS if times else UNITS
         self.choices: list[tuple[str, Any]] = [
-            (NONE_TEXT[path[-1]], None),
-            *((text, (factor, unit)) for text, factor, unit in UNITS),
+            ("as dates" if times else NONE_TEXT[path[-1]], None),
+            *((text, (factor, unit)) for text, factor, unit in units),
             (OTHER_FACTOR, OTHER_FACTOR),
         ]
         self.choices.append((FORMULA, FORMULA))
@@ -2252,7 +2560,7 @@ class ConversionEditor(Editor):
             index = 0
         else:
             texts = [text for text, _ in self.choices]
-            shown = _kind_of_conversion(value)
+            shown = _kind_of_conversion(value, self.times)
             index = texts.index(shown)
         self.widget.blockSignals(True)
         self.widget.setCurrentIndex(index)
@@ -2262,10 +2570,12 @@ class ConversionEditor(Editor):
         _, choice = self.choices[index]
         current = self.value
         start = current.from_start if current is not None else False
+        start = start or self.times
         if choice is None:
             self.commit(None)
         elif choice == OTHER_FACTOR:
-            if current is not None and _kind_of_conversion(current) == OTHER_FACTOR:
+            kind = None if current is None else _kind_of_conversion(current, self.times)
+            if kind == OTHER_FACTOR:
                 return  # already another factor
             factor = linear(current)[0]
             # The factor stays as it was (a formula's slope); the unit is typed
@@ -2284,23 +2594,42 @@ class ConversionEditor(Editor):
             self.commit(Conversion(factor=factor, from_start=start, unit=unit))
 
 
-def _unit_of_the_list(conversion: Conversion) -> str | None:
+def _checked(model: type[BaseModel], values: dict, field: str) -> BaseModel:
+    """`model` of `values`; a CommandError with the reason, about the field
+    that was changed."""
+    try:
+        return model.model_validate(values)
+    except ValidationError as exc:
+        reason = "; ".join(e["msg"].removeprefix("Value error, ") for e in exc.errors())
+        caption = CAPTIONS.get((model.__name__, field)) or field_name(field)
+        raise CommandError(f"{caption}: {reason}") from None
+
+
+def _of_times(project, obj: BaseModel, name: str) -> bool:
+    """Whether the conversion `name` of `obj` is of a column of dates."""
+    if name not in type(obj).model_fields or isinstance(obj, AllanDeviationPlot):
+        return False
+    column = "values" if isinstance(obj, Histogram) else name[0]
+    return time_columns_of(project)(getattr(obj, column))
+
+
+def _unit_of_the_list(conversion: Conversion, times: bool = False) -> str | None:
     """The entry of UNITS a conversion is, by factor and unit; None if none.
     A formula is never one, whatever its slope."""
     if conversion.formula is not None:
         return None
-    for text, factor, unit in UNITS:
+    for text, factor, unit in TIME_UNITS if times else UNITS:
         if conversion.unit == unit and math.isclose(conversion.factor, factor):
             return text
     return None
 
 
-def _kind_of_conversion(conversion: Conversion) -> str:
+def _kind_of_conversion(conversion: Conversion, times: bool = False) -> str:
     """The entry of the choice a conversion is: a unit of the list, a formula or
     another factor."""
     if conversion.formula is not None:
         return FORMULA
-    return _unit_of_the_list(conversion) or OTHER_FACTOR
+    return _unit_of_the_list(conversion, times) or OTHER_FACTOR
 
 
 def _range_ends(values: list[float | None]) -> tuple[float, float] | None:
@@ -2352,16 +2681,75 @@ class StyleEditor(ChoiceEditor):
             self.commit(str(chosen))
 
 
+def _date_editor(spec: Spec, path: Path, panel: PropertyPanel) -> Editor | None:
+    """The editor of a place that lies on a date axis; None for any other."""
+    name = path[-1]
+    if len(path) != 1 or name not in DATE_PLACES:
+        return None
+    obj = _get(find(panel.document.project, panel.document.selected), ())
+    dated = places_on_dates(panel.document.project, obj)
+    if not any(dated):
+        return None
+    if name == "x_range":
+        return FieldsEditor(
+            spec,
+            path,
+            panel,
+            ["from", "to"],
+            PLACEHOLDERS[name],
+            _range_ends,
+            parse=date_number,
+            format_=date_label,
+        )
+    if name in ("position", "arrow_to"):
+
+        def parse(text: str):
+            return date_pair(text, dated, number)
+
+        def format_(value) -> str:
+            return ", ".join(
+                date_label(v) if on else repr(v)
+                for v, on in zip(value, dated, strict=True)
+            )
+
+        editor = TextEditor(spec, path, panel, parse, format_)
+    else:
+        editor = TextEditor(spec, path, panel, date_number, date_label)
+    if spec.optional:
+        editor.line.setPlaceholderText(PLACEHOLDERS.get(name) or "none")
+    return editor
+
+
+DATE_PLACES = ("at", "start", "end", "position", "arrow_to", "x_range")
+"""The fields that are places along an axis, and so dates on a date axis."""
+
+
 def make_editor(spec: Spec, path: Path, panel: PropertyPanel) -> Editor:
     name = path[-1]
+    if (editor := _date_editor(spec, path, panel)) is not None:
+        return editor
     if spec.kind == "bool":
         return CheckEditor(spec, path, panel)
     if spec.kind == "part":
         return PartEditor(spec, path, panel)
+    if spec.kind == "values":
+        return ValuesEditor(spec, path, panel)
     if name in ("marker", "left_out_marker"):
         return _marker_list(spec, path, panel)
     if name == "text":
         return NoteText(spec, path, panel)
+    if name in ("sheet", "dataset"):
+        names = _parts_of(panel.document, name)
+        if names:
+            return ChoiceEditor(spec, path, panel, [(n, n) for n in names])
+    if name == "ranges":
+        editor = TextEditor(spec, path, panel, _ranges, _ranges_text)
+        editor.line.setPlaceholderText("every point")
+        return editor
+    if path == ("baseline", "shape"):
+        return ChoiceEditor(spec, path, panel, BASELINE_SHAPES)
+    if path == ("smoothing", "method"):
+        return ChoiceEditor(spec, path, panel, SMOOTHING_METHODS)
     if name == "cmap":
         choices = [(c, c) for c in COLORMAPS]
         return ChoiceEditor(spec, path, panel, choices, missing="")
@@ -2402,6 +2790,19 @@ def make_editor(spec: Spec, path: Path, panel: PropertyPanel) -> Editor:
             placeholder = "none"
         editor.line.setPlaceholderText(placeholder or "none")
     return editor
+
+
+def _parts_of(document: Document, field: str) -> list[str]:
+    """The sheets, or the datasets with data, of the selected source's file;
+    none if it cannot be read."""
+    source = find(document.project, document.selected)
+    path = resolve_path(source.path, document.base_dir)
+    try:
+        if field == "sheet":
+            return sheet_names(path.read_bytes(), path.name)
+        return listed(path)
+    except (OSError, DataError):
+        return []
 
 
 def _area(size: float) -> float:
@@ -2448,6 +2849,30 @@ def _pair(text: str) -> tuple[float, float]:
     if len(values) != 2:
         raise ValueError(f"needs two numbers {SEPARATED}, got {len(values)}")
     return values[0], values[1]
+
+
+def _ranges(text: str) -> list[tuple[float, float]]:
+    """Stretches as typed: "0 to 5, 15 to 19", with semicolons between them
+    where numbers have decimal commas."""
+    if not text.strip():
+        return []
+    if ";" in text:
+        parts = text.split(";")
+    else:  # a comma and a blank part stretches: "0,5 to 4,5" is one
+        parts = re.split(r",\s+", text)
+        if any(part.count(" to ") != 1 for part in parts):
+            parts = text.split(",")
+    found = []
+    for part in parts:
+        ends = part.split(" to ")
+        if len(ends) != 2:
+            raise ValueError("type the stretches such as 0 to 5, 15 to 19")
+        found.append((number(ends[0]), number(ends[1])))
+    return found
+
+
+def _ranges_text(ranges: list[tuple[float, float]]) -> str:
+    return ", ".join(f"{a:g} to {b:g}" for a, b in ranges)
 
 
 def _bins(text: str) -> int | list[float]:
@@ -2502,7 +2927,10 @@ def _shape(obj: BaseModel) -> tuple:
             "colorbar",
             "panel_labels",
             "band",
+            "baseline",
+            "smoothing",
             "reduction",
+            "peaks",
             "inset",
             "result",
         )
@@ -2513,7 +2941,8 @@ def _shape(obj: BaseModel) -> tuple:
         "none" if (c := getattr(obj, name, None)) is None else _kind_of_conversion(c)
         for name in CONVERSIONS
     )
-    return (obj.id, type(obj), parts, grid, units)
+    formula = obj.expression if isinstance(obj, FunctionPlot) else None
+    return (obj.id, type(obj), parts, grid, units, formula)
 
 
 def _axes_of(project, artist_id: str) -> Axes | None:
@@ -2540,9 +2969,21 @@ def _section_name(name: str) -> str:
     return SECTION_NAMES.get(name, field_name(name))
 
 
+HOLDS = {
+    "group": "a group of datasets",
+    "table": "a table of records",
+    "column": "one column",
+    "image": "two dimensions",
+}
+
+
 def _read_only_text(name: str, value: Any, document: Document) -> str:
     if name == "sha256":
         return f"{value[:12]}…"
+    if name == "first_column":
+        return f"column {column_letters(value)}"
+    if name == "holds":
+        return HOLDS[value]
     if name == "row_count" and value is None:
         return "not recorded"  # imported before figscribe counted rows
     if name == "parent":
@@ -2553,7 +2994,7 @@ def _read_only_text(name: str, value: Any, document: Document) -> str:
         return f"{value} (missing)"
     if name == "target":
         try:
-            return artist_name(find(document.project, value))
+            return artist_name(find(document.project, value), document.project)
         except CommandError:
             return f"{value} (missing)"
     return str(value)
@@ -2571,7 +3012,7 @@ def _describe(obj: BaseModel, document: Document) -> tuple[str, str]:
     if hasattr(obj, "format"):
         return "Data file", PurePath(obj.path).name
     kind = getattr(obj, "kind", "")
-    return KIND_NAMES.get(kind, type(obj).__name__), artist_name(obj)
+    return KIND_NAMES.get(kind, type(obj).__name__), artist_name(obj, document.project)
 
 
 def _marker_list(spec: Spec, path: Path, panel: PropertyPanel) -> ChoiceEditor:
