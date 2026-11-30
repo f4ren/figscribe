@@ -4095,3 +4095,35 @@ form.
 
 Not covered: the small program in front of the AppImage (the AppImage project's
 runtime), which no list here names.
+
+## 0085 — The installed program keeps Matplotlib's list of fonts
+
+Status: accepted (2026-11-30)
+
+### Context
+
+The macOS app took eleven seconds from opening to its window, at every start.
+Almost nine of them were `system_profiler SPFontsDataType`, which Matplotlib
+runs to list the system's fonts when it has no list yet. PyInstaller gives
+Matplotlib an empty temporary folder at every start, because a program unpacked
+anew each time (PyInstaller's single file) would find paths in the list that no
+longer exist.
+
+### Decision
+
+The installed program (`packaging/launcher.py`) points Matplotlib at a folder
+of its own in the user's cache, one for each version. figscribe is a folder, not
+a single file, and the list names Matplotlib's own fonts relative to
+Matplotlib, so it survives a moved app and an AppImage, which is mounted
+somewhere else at every start. Matplotlib makes the list again when a font file
+in it is gone. If the folder cannot be made, the temporary one stays.
+
+Not Matplotlib's usual folder: a `matplotlibrc` there would change what
+figscribe draws.
+
+A font installed meanwhile is found after the next update of figscribe, or
+after the folder is deleted. figscribe has no setting for the font; this
+matters only to a style sheet that names one.
+
+The first start after installing or updating still takes as long as before,
+without a window to show for it.

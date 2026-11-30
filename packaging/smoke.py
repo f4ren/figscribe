@@ -5,7 +5,8 @@ from it (decision 0066).
 
 Run after `make_installer.py`, with the Python that has figscribe installed: it
 runs the script the frozen program writes. Four things are tried: it says its
-version, it writes a script from a bundled example that a normal Python runs and
+version, it keeps its list of fonts from one start to the next, it writes a script
+from a bundled example that a normal Python runs and
 that draws the figure (and, for a spreadsheet, an HDF5 file and a column of dates,
 one that the frozen program had to read the data for), it asks GitHub for the
 latest release over a secure connection, and its window starts (here without a
@@ -204,6 +205,39 @@ def data_script_problem(
     return None
 
 
+def font_list_problem(
+    program: Path, project: Path, home: Path, env: dict[str, str]
+) -> str | None:
+    """The program has to keep Matplotlib's list of fonts: making it takes
+    seconds at every start (decision 0085). Tried with a home folder of its own,
+    where `project` is drawn twice."""
+    env = {
+        **env,
+        "HOME": str(home),
+        "USERPROFILE": str(home),
+        "LOCALAPPDATA": str(home / "local"),
+        "XDG_CACHE_HOME": str(home / "xdg"),
+    }
+    written = []
+    for _ in range(2):
+        made = subprocess.run(
+            [program, "script", project, "-o", project.with_suffix(".again.py")],
+            capture_output=True,
+            text=True,
+            env=env,
+            timeout=300,
+        )
+        if made.returncode:
+            return f"no script for {project.name}: {made.stdout} {made.stderr}"
+        lists = list(home.rglob("figscribe/**/fontlist-*.json"))
+        if len(lists) != 1:
+            return f"no list of fonts is kept in {home}: {lists} {made.stderr}"
+        written.append(lists[0].stat().st_mtime_ns)
+    if written[0] != written[1]:
+        return "the second start made the list of fonts again"
+    return None
+
+
 def main(argv: list[str]) -> int:
     system = platform.system()
     example = Path(argv[0]) if argv else EXAMPLE
@@ -275,6 +309,10 @@ def main(argv: list[str]) -> int:
             problem = data_script_problem(program, make(Path(folder)), words, env)
             if problem:
                 return fail(problem)
+        project = dates_project(Path(folder))
+        problem = font_list_problem(program, project, Path(folder) / "home", env)
+        if problem:
+            return fail(problem)
     print("script ok", flush=True)
 
     # A frozen program may not find the certificates of the system. A runner may
