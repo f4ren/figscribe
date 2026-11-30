@@ -116,6 +116,10 @@ comma, *Use another file…*, and many fixes.
 
 ### Fixed
 
+- Fixed (in 0.3.0 too): the installed program took several seconds longer at
+  every start, about nine on a Mac, because it listed the system's fonts again
+  each time. It now keeps that list; only the first start after installing or
+  updating makes it (decision 0085).
 - Fixed (in 0.3.0 too): the AppImage carried the GNU readline library, which is
   under the GPL and which figscribe does not use. It is left out, and the
   AppImage's license notices now name the system libraries it takes from the
